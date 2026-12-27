@@ -1,0 +1,845 @@
+use serde::{Deserialize, Serialize};
+use std::path::PathBuf;
+
+pub const CONFIG_VERSION: u32 = 2;
+
+#[derive(Serialize, Deserialize, Clone, Copy, PartialEq, Eq, Debug, Default)]
+pub enum Layout {
+    #[default]
+    Vertical,
+    Horizontal,
+}
+
+#[derive(Serialize, Deserialize, Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Dock {
+    Left,
+    Right,
+    Top,
+    Bottom,
+}
+
+#[derive(Serialize, Deserialize, Clone, Copy, PartialEq, Eq, Debug, Default)]
+pub enum BgMode {
+    #[default]
+    Color,
+    Image,
+}
+
+/// 磁块悬停动效强度
+#[derive(Serialize, Deserialize, Clone, Copy, PartialEq, Eq, Debug, Default)]
+pub enum HoverFx {
+    /// 不动效
+    #[default]
+    None,
+    /// 轻量：上浮 + 微放大 + 投影 + 提亮
+    Light,
+    /// 立体加深：在上浮基础上加侧壁、描边发光、影子视差
+    Deep,
+}
+
+/// 界面主题：深色 / 浅色（弹窗、菜单、控件跟着整体换肤）
+#[derive(Serialize, Deserialize, Clone, Copy, PartialEq, Eq, Debug, Default)]
+pub enum AppTheme {
+    #[default]
+    Dark,
+    Light,
+}
+
+impl AppTheme {
+    pub fn is_dark(self) -> bool {
+        matches!(self, AppTheme::Dark)
+    }
+    pub fn toggle(&mut self) {
+        *self = if self.is_dark() {
+            AppTheme::Light
+        } else {
+            AppTheme::Dark
+        };
+    }
+    pub fn label(self) -> &'static str {
+        if self.is_dark() {
+            "深色"
+        } else {
+            "浅色"
+        }
+    }
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug)]
+pub enum Action {
+    Program {
+        #[serde(default)]
+        path: String,
+        #[serde(default)]
+        args: String,
+    },
+    Url {
+        #[serde(default)]
+        url: String,
+    },
+    Command {
+        #[serde(default)]
+        cmd: String,
+    },
+    Folder {
+        #[serde(default)]
+        path: String,
+    },
+}
+
+impl Default for Action {
+    fn default() -> Self {
+        Action::Program {
+            path: String::new(),
+            args: String::new(),
+        }
+    }
+}
+
+impl Action {
+    pub fn kind_name(&self) -> &'static str {
+        match self {
+            Action::Program { .. } => "启动程序",
+            Action::Url { .. } => "打开网址",
+            Action::Command { .. } => "执行命令",
+            Action::Folder { .. } => "打开目录",
+        }
+    }
+    pub fn summary(&self) -> String {
+        match self {
+            Action::Program { path, args } => {
+                if args.trim().is_empty() {
+                    path.clone()
+                } else {
+                    format!("{} {}", path, args)
+                }
+            }
+            Action::Url { url } => url.clone(),
+            Action::Command { cmd } => cmd.clone(),
+            Action::Folder { path } => path.clone(),
+        }
+    }
+}
+
+/// 磁贴：纯色块 + 自定义文字，不带图标
+#[derive(Serialize, Deserialize, Clone, Debug)]
+pub struct Tile {
+    /// 显示文字（最多 8 个汉字），留空则按动作自动截取
+    #[serde(default)]
+    pub label: String,
+    /// 背景色 RGBA（alpha 可透明）
+    #[serde(default = "default_bg")]
+    pub bg: [u8; 4],
+    /// 文字色 RGBA
+    #[serde(default = "default_fg")]
+    pub fg: [u8; 4],
+    /// 已废弃：字号/粗体/字体统一到全局设置，这里只为兼容旧配置保留
+    #[serde(default)]
+    pub font_size: f32,
+    #[serde(default = "d_true")]
+    pub bold: bool,
+    #[serde(default)]
+    pub font: String,
+    /// 鼠标悬停备注
+    #[serde(default)]
+    pub remark: String,
+    /// 是否显示备注（默认显示）
+    #[serde(default = "d_true")]
+    pub show_remark: bool,
+    /// 旧版单色字段，仅用于迁移
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub color: Option<[u8; 3]>,
+    #[serde(default)]
+    pub action: Action,
+}
+
+fn default_bg() -> [u8; 4] {
+    [70, 120, 200, 255]
+}
+fn default_fg() -> [u8; 4] {
+    [255, 255, 255, 255]
+}
+
+impl Default for Tile {
+    fn default() -> Self {
+        Tile {
+            label: String::new(),
+            bg: default_bg(),
+            fg: default_fg(),
+            font_size: 0.0,
+            bold: true,
+            font: String::new(),
+            remark: String::new(),
+            show_remark: true,
+            color: None,
+            action: Action::default(),
+        }
+    }
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug)]
+pub struct Group {
+    #[serde(default = "default_group_name")]
+    pub name: String,
+    /// 旧版标签单色字段，仅用于迁移
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub color: Option<[u8; 3]>,
+    /// 分组标签文字颜色（带透明度）
+    #[serde(default = "d_group_fg")]
+    pub fg: [u8; 4],
+    /// 分组标签底色（带透明度）
+    #[serde(default = "d_group_tag_bg")]
+    pub tag_bg: [u8; 4],
+    /// 旧版分组字号 / 字体：已统一到全局设置里调，这里只为兼容旧配置保留
+    #[serde(default)]
+    pub font_size: f32,
+    #[serde(default)]
+    pub font: String,
+    #[serde(default)]
+    pub tiles: Vec<Tile>,
+}
+
+fn default_group_name() -> String {
+    "常用".to_string()
+}
+fn default_group_color() -> [u8; 3] {
+    [225, 230, 240]
+}
+fn d_group_fg() -> [u8; 4] {
+    [255, 255, 255, 255]
+}
+/// 分组标签默认底色：半透明白，和竖条背景能分辨但不抢磁块
+fn d_group_tag_bg() -> [u8; 4] {
+    [235, 240, 250, 62]
+}
+/// 分组标签默认字号
+fn d_group_fs() -> f32 {
+    15.0
+}
+
+impl Default for Group {
+    fn default() -> Self {
+        Group {
+            name: default_group_name(),
+            color: None,
+            fg: d_group_fg(),
+            tag_bg: d_group_tag_bg(),
+            font_size: 0.0,
+            font: String::new(),
+            tiles: Vec::new(),
+        }
+    }
+}
+
+fn d_u32() -> u32 {
+    CONFIG_VERSION
+}
+fn d_layout() -> Layout {
+    Layout::Vertical
+}
+fn d_cols() -> usize {
+    2
+}
+fn d_rows() -> usize {
+    10
+}
+fn d_tile() -> f32 {
+    92.0
+}
+fn d_radius() -> f32 {
+    10.0
+}
+/// 磁块间距 / 面板边距的默认值
+fn d_gap() -> f32 {
+    5.0
+}
+fn d_alpha() -> u8 {
+    210
+}
+fn d_bg() -> [u8; 3] {
+    [22, 30, 44]
+}
+fn d_font() -> f32 {
+    20.0
+}
+fn d_font_color() -> [u8; 3] {
+    [255, 255, 255]
+}
+fn d_tile_color() -> [u8; 3] {
+    [70, 120, 200]
+}
+fn d_hotkey_toggle() -> String {
+    "Ctrl+Alt+D".into()
+}
+fn d_hotkey_shot() -> String {
+    "Ctrl+Alt+X".into()
+}
+fn d_save_dir() -> String {
+    let mut p = dirs_pictures();
+    p.push("MiniDesktop");
+    p.to_string_lossy().to_string()
+}
+
+fn dirs_pictures() -> PathBuf {
+    if let Ok(p) = std::env::var("USERPROFILE") {
+        let mut d = PathBuf::from(p);
+        d.push("Pictures");
+        d
+    } else {
+        PathBuf::from(".")
+    }
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug)]
+pub struct Config {
+    #[serde(default = "d_u32")]
+    pub version: u32,
+    #[serde(default = "d_layout")]
+    pub layout: Layout,
+    #[serde(default = "d_cols")]
+    pub cols: usize,
+    #[serde(default = "d_rows")]
+    pub rows: usize,
+    #[serde(default = "d_tile")]
+    pub tile_size: f32,
+    /// 磁块宽（新版，支持矩形磁块）；<=0 时回落到 tile_size
+    #[serde(default)]
+    pub tile_w: f32,
+    /// 磁块高
+    #[serde(default)]
+    pub tile_h: f32,
+    #[serde(default = "d_radius")]
+    pub tile_radius: f32,
+    /// 每块磁贴是否处于"自定义尺寸"模式（false = 走三个预设之一）
+    #[serde(default)]
+    pub tile_custom: bool,
+    /// 磁块与磁块之间的间距
+    #[serde(default = "d_gap")]
+    pub tile_gap: f32,
+    /// 磁块与面板边缘的留白
+    #[serde(default = "d_gap")]
+    pub panel_pad: f32,
+    /// 磁块悬停动效：无 / 轻量 / 立体加深
+    #[serde(default)]
+    pub hover_fx: HoverFx,
+    /// 界面主题：深色（默认）/ 浅色
+    #[serde(default)]
+    pub theme: AppTheme,
+
+    // ---- 背景 ----
+    #[serde(default)]
+    pub bg_mode: BgMode,
+    #[serde(default)]
+    pub bg_image: String,
+    /// 壁纸遮罩浓度 0-255（越大越暗）
+    #[serde(default = "d_mask")]
+    pub bg_mask: u8,
+    /// 壁纸模糊半径（像素）
+    #[serde(default)]
+    pub bg_blur: f32,
+    /// 纯色背景
+    #[serde(default = "d_bg")]
+    pub bg_color: [u8; 3],
+    /// 壁纸背景透明度 0-100：0 = 全透明，100 = 不透明（默认 100）
+    #[serde(default = "d_bg_trans")]
+    pub bg_transparency: u8,
+    /// 旧版「背景不透明度」0-255，只用于迁移，不再写盘
+    #[serde(default, skip_serializing_if = "Option::is_none", rename = "bg_alpha")]
+    pub bg_alpha_legacy: Option<u8>,
+
+    // ---- 字体 / 磁贴默认样式 ----
+    #[serde(default = "d_font")]
+    pub font_size: f32,
+    #[serde(default = "d_font_color")]
+    pub font_color: [u8; 3],
+    #[serde(default = "d_true")]
+    pub font_shadow: bool,
+    /// 磁块字体粗体（全局）
+    #[serde(default = "d_true")]
+    pub font_bold: bool,
+    #[serde(default)]
+    pub font_family: String,
+    /// 分组标签字号（全局统一）
+    #[serde(default = "d_group_fs")]
+    pub group_font_size: f32,
+    /// 分组标签字体 key（全局统一），空 = 默认（黑体）
+    #[serde(default)]
+    pub group_font_family: String,
+    /// 新磁贴的默认背景色
+    #[serde(default = "d_tile_color")]
+    pub tile_color: [u8; 3],
+    /// 磁贴整体不透明度 0-255
+    #[serde(default = "d_alpha_full")]
+    pub tile_alpha: u8,
+
+    #[serde(default)]
+    pub groups: Vec<Group>,
+    #[serde(default)]
+    pub active_group: usize,
+    #[serde(default = "d_hotkey_toggle")]
+    pub hotkey_toggle: String,
+    #[serde(default = "d_hotkey_shot")]
+    pub hotkey_shot: String,
+    #[serde(default = "d_save_dir")]
+    pub shot_save_dir: String,
+    #[serde(default)]
+    pub autostart: bool,
+    #[serde(default)]
+    pub pos: Option<(i32, i32)>,
+    #[serde(default)]
+    pub dock: Option<Dock>,
+    /// 是否启用贴边自动隐藏
+    #[serde(default = "d_true")]
+    pub edge_hide: bool,
+}
+
+fn d_mask() -> u8 {
+    70
+}
+fn d_alpha_full() -> u8 {
+    255
+}
+/// 背景透明度默认 100 = 完全不透明
+fn d_bg_trans() -> u8 {
+    100
+}
+fn d_true() -> bool {
+    true
+}
+
+impl Default for Config {
+    fn default() -> Self {
+        let mut c = Config {
+            version: CONFIG_VERSION,
+            layout: Layout::Vertical,
+            cols: 2,
+            rows: 10,
+            tile_size: 92.0,
+            tile_w: 92.0,
+            tile_h: 92.0,
+            tile_radius: 10.0,
+            tile_custom: false,
+            tile_gap: 5.0,
+            panel_pad: 5.0,
+            hover_fx: HoverFx::None,
+            theme: AppTheme::Dark,
+            bg_mode: BgMode::Color,
+            bg_image: String::new(),
+            bg_mask: 70,
+            bg_blur: 0.0,
+            bg_color: [22, 30, 44],
+            bg_transparency: 100,
+            bg_alpha_legacy: None,
+            font_size: 20.0,
+            font_color: [255, 255, 255],
+            font_shadow: true,
+            font_bold: true,
+            font_family: String::new(),
+            group_font_size: 15.0,
+            group_font_family: String::new(),
+            tile_color: [70, 120, 200],
+            tile_alpha: 255,
+            groups: vec![Group {
+                name: "常用".into(),
+                tiles: vec![
+                    Tile {
+                        label: "记事本".into(),
+                        bg: [70, 120, 200, 255],
+                        action: Action::Program {
+                            path: "notepad.exe".into(),
+                            args: String::new(),
+                        },
+                        ..Tile::default()
+                    },
+                    Tile {
+                        label: "哔哩".into(),
+                        bg: [251, 114, 153, 255],
+                        action: Action::Url {
+                            url: "https://www.bilibili.com".into(),
+                        },
+                        ..Tile::default()
+                    },
+                ],
+                ..Group::default()
+            }],
+            active_group: 0,
+            hotkey_toggle: d_hotkey_toggle(),
+            hotkey_shot: d_hotkey_shot(),
+            shot_save_dir: d_save_dir(),
+            autostart: false,
+            pos: None,
+            dock: None,
+            edge_hide: true,
+        };
+        c.fixup();
+        c
+    }
+}
+
+impl Config {
+    pub fn config_path() -> PathBuf {
+        let mut p = std::env::current_exe().unwrap_or_else(|_| PathBuf::from("."));
+        p.pop();
+        p.push("config.json");
+        p
+    }
+
+    pub fn load() -> Self {
+        let path = Self::config_path();
+        match std::fs::read_to_string(&path) {
+            Ok(s) => match serde_json::from_str::<Config>(&s) {
+                Ok(mut c) => {
+                    c.fixup();
+                    c
+                }
+                Err(e) => {
+                    eprintln!("config.json 解析失败（{}），改用默认配置", e);
+                    let c = Config::default();
+                    c.save();
+                    c
+                }
+            },
+            Err(_) => {
+                let c = Config::default();
+                c.save();
+                c
+            }
+        }
+    }
+
+    /// 兼容旧配置：旧版只有 color 一个单色字段
+    pub fn fixup(&mut self) {
+        self.version = CONFIG_VERSION;
+        self.cols = self.cols.clamp(1, 12);
+        self.rows = self.rows.clamp(1, 30);
+        // 磁块宽高：老配置只有 tile_size（正方形），新配置分开存
+        if self.tile_size <= 0.0 {
+            self.tile_size = 92.0;
+        }
+        if self.tile_w <= 0.0 {
+            self.tile_w = self.tile_size;
+        }
+        if self.tile_h <= 0.0 {
+            self.tile_h = self.tile_size;
+        }
+        self.tile_w = self.tile_w.clamp(48.0, 220.0);
+        self.tile_h = self.tile_h.clamp(36.0, 220.0);
+        self.tile_size = self.tile_w;
+        self.tile_radius = self.tile_radius.clamp(0.0, 60.0);
+        self.tile_gap = self.tile_gap.clamp(0.0, 40.0);
+        self.panel_pad = self.panel_pad.clamp(0.0, 40.0);
+        // 旧版 bg_alpha（0-255 不透明度）迁移成新版 bg_transparency（0-100 透明度）
+        if let Some(a) = self.bg_alpha_legacy.take() {
+            self.bg_transparency = (a as i32 * 100 / 255).clamp(0, 100) as u8;
+        }
+        self.bg_transparency = self.bg_transparency.min(100);
+        // 宽高只要不是三个预设之一，就当"自定义"模式，界面上直接显示宽高输入
+        if !self.tile_custom {
+            let on_preset = PRESET_SIZES
+                .iter()
+                .any(|(w, h)| (self.tile_w - *w).abs() < 1.0 && (self.tile_h - *h).abs() < 1.0);
+            if !on_preset {
+                self.tile_custom = true;
+            }
+        }
+        self.font_size = self.font_size.clamp(8.0, 50.0);
+        if self.group_font_size < 8.0 {
+            self.group_font_size = d_group_fs();
+        }
+        self.group_font_size = self.group_font_size.clamp(8.0, 50.0);
+        for g in self.groups.iter_mut() {
+            let nm: String = g.name.chars().take(GROUP_NAME_MAX).collect();
+            g.name = nm;
+            if g.name.trim().is_empty() {
+                g.name = "常用".into();
+            }
+            if let Some(c) = g.color.take() {
+                g.fg = [c[0], c[1], c[2], 255];
+            }
+            // 分组字号 / 字体已统一到全局设置，旧的分组级字段清掉
+            g.font_size = 0.0;
+            g.font.clear();
+            if g.tag_bg == [0, 0, 0, 0] {
+                g.tag_bg = d_group_tag_bg();
+            }
+            for t in g.tiles.iter_mut() {
+                if let Some(c) = t.color.take() {
+                    t.bg = [c[0], c[1], c[2], 255];
+                }
+                let lb: String = t.label.chars().take(TILE_NAME_MAX).collect();
+                t.label = lb;
+            }
+        }
+        if self.groups.is_empty() {
+            self.groups.push(Group::default());
+        }
+        if self.active_group >= self.groups.len() {
+            self.active_group = 0;
+        }
+    }
+
+    /// 透明度（0 = 全透明，100 = 不透明）换算成 0-255 的 alpha
+    pub fn bg_alpha_val(&self) -> u8 {
+        let t = self.bg_transparency.min(100) as f32 / 100.0;
+        ((t * 255.0).round() as i32).clamp(0, 255) as u8
+    }
+
+    pub fn save(&self) {
+        let path = Self::config_path();
+        match serde_json::to_string_pretty(self) {
+            Ok(s) => {
+                if let Err(e) = std::fs::write(&path, s) {
+                    eprintln!("保存配置失败：{e}");
+                }
+            }
+            Err(e) => eprintln!("序列化配置失败：{e}"),
+        }
+    }
+
+    pub fn group(&self) -> Option<&Group> {
+        self.groups
+            .get(self.active_group.min(self.groups.len().saturating_sub(1)))
+    }
+
+    pub fn group_mut(&mut self) -> Option<&mut Group> {
+        if self.groups.is_empty() {
+            return None;
+        }
+        let i = self.active_group.min(self.groups.len() - 1);
+        self.groups.get_mut(i)
+    }
+
+    /// 按当前全局默认值造一个新的空磁贴
+    pub fn new_tile(&self) -> Tile {
+        Tile {
+            bg: [self.tile_color[0], self.tile_color[1], self.tile_color[2], 255],
+            fg: [self.font_color[0], self.font_color[1], self.font_color[2], 255],
+            font: self.font_family.clone(),
+            ..Tile::default()
+        }
+    }
+
+    /// 新建分组：标签底色随机、文字白色，域名按序号起
+    pub fn new_group(&self, n: usize) -> Group {
+        Group {
+            name: format!("组{n}"),
+            fg: [255, 255, 255, 255],
+            tag_bg: rand_tag_bg(),
+            ..Group::default()
+        }
+    }
+
+    /// 当前分组已用的行数（含一个"+新增"空位），不超过设定行数
+    pub fn used_rows(&self) -> f32 {
+        let cols = self.cols.max(1) as usize;
+        let rows = self.rows.max(1) as usize;
+        let n = self.group().map(|g| g.tiles.len()).unwrap_or(0) + 1;
+        let n = n.min(cols * rows);
+        n.div_ceil(cols).max(1) as f32
+    }
+
+    /// 分组标签字号（全局统一，默认 15）
+    pub fn group_fs(&self) -> f32 {
+        if self.group_font_size >= 8.0 {
+            self.group_font_size.clamp(8.0, 50.0)
+        } else {
+            d_group_fs()
+        }
+    }
+
+    /// 竖版分组条宽度（随标签字号变宽，保证字不被裁）
+    pub fn strip_w(&self) -> f32 {
+        (self.group_fs() + 11.0).max(24.0)
+    }
+
+    /// 横版分组条高度
+    pub fn strip_h(&self) -> f32 {
+        (self.group_fs() + 15.0).max(28.0)
+    }
+
+    /// 面板尺寸。
+    /// 左右边距（panel_pad）的基准：左侧量到分组标签条外沿、右侧量到最右一列磁块外沿，
+    /// 所以两边留白恒等；标签条与磁块之间是固定留白（MID_GAP），不跟着边距一起变，
+    /// 这样调左右边距只会让两侧边框同步增减。
+    /// 上下内边距固定（VPAD），不开放调节。
+    /// 宽高都把 tile_gap 算进去了，间距调大时面板跟着长，磁块不会被面板裁掉。
+    pub fn panel_size(&self) -> (f32, f32) {
+        let gap = self.tile_gap.clamp(0.0, 40.0);
+        let pad = self.panel_pad.clamp(0.0, 40.0);
+        let mid = MID_GAP;
+        let strip_w = self.strip_w();
+        let strip_h = self.strip_h();
+        let cols = self.cols.max(1) as f32;
+        let rows = self.used_rows();
+        let tw = self.tile_w.max(1.0);
+        let th = self.tile_h.max(1.0);
+        let grid_w = cols * tw + (cols - 1.0) * gap;
+        let grid_h = rows * th + (rows - 1.0) * gap;
+        match self.layout {
+            // 竖版：pad | 标签条 | MID | 磁块 | pad；竖向：标题 24 + pad + 内容
+            Layout::Vertical => (
+                pad * 2.0 + strip_w + mid + grid_w,
+                grid_h.max(self.strip_stack_h()) + pad + TITLE_H + VPAD * 2.0,
+            ),
+            // 横版：标签条已经和设置/关闭按钮同处标题行，不再单独占一行高度
+            Layout::Horizontal => (
+                grid_w.max(self.strip_stack_w()) + pad * 2.0,
+                grid_h + pad + TITLE_H.max(strip_h) + VPAD * 2.0,
+            ),
+        }
+    }
+
+    /// 单个分组标签在竖版下的高度
+    pub fn pill_h(&self, g: &Group) -> f32 {
+        let n = g.name.chars().count().max(1) as f32;
+        (n * self.group_fs() + 10.0).max(28.0)
+    }
+
+    /// 单个分组标签在横版下的宽度
+    pub fn pill_w(&self, g: &Group) -> f32 {
+        let n = g.name.chars().count().max(1) as f32;
+        (n * self.group_fs() + 16.0).max(34.0)
+    }
+
+    /// 竖版最多同时显示几个标签（含"+"），超过就滚动
+    pub fn strip_cap(&self, vertical: bool) -> usize {
+        if vertical {
+            STRIP_MAX_V
+        } else {
+            STRIP_MAX_H
+        }
+    }
+
+    /// 竖版标签条需要的总高度：取所有"窗口"里最高的那个，滚动时面板不再变高
+    fn strip_stack_h(&self) -> f32 {
+        let mut sizes: Vec<f32> = self.groups.iter().map(|g| self.pill_h(g)).collect();
+        sizes.push(STRIP_ADD_V);
+        let win = self.strip_cap(true);
+        let mut h = max_window_sum(&sizes, win, STRIP_GAP);
+        if sizes.len() > win {
+            h += 2.0 * STRIP_ARROW + 2.0 * STRIP_GAP;
+        }
+        h
+    }
+
+    /// 横版标签条需要的总宽度
+    fn strip_stack_w(&self) -> f32 {
+        let mut sizes: Vec<f32> = self.groups.iter().map(|g| self.pill_w(g)).collect();
+        sizes.push(STRIP_ADD_H);
+        let win = self.strip_cap(false);
+        let mut w = max_window_sum(&sizes, win, STRIP_GAP);
+        if sizes.len() > win {
+            w += 2.0 * STRIP_ARROW + 2.0 * STRIP_GAP;
+        }
+        w
+    }
+}
+
+/// 面板上下内边距（固定，界面上不开放调节）
+pub const VPAD: f32 = 8.0;
+/// 面板标题行（齿轮/关闭那一行）占的高度
+pub const TITLE_H: f32 = 24.0;
+/// 分组标签条与磁块之间的固定留白（不随左右边距变化）
+pub const MID_GAP: f32 = 6.0;
+
+pub const TILE_NAME_MAX: usize = 8;
+pub const GROUP_NAME_MAX: usize = 4;
+
+// ---- 分组标签条 ----
+/// 竖版最多同时显示几个标签（含"+"），超过就在标签条内滚动
+pub const STRIP_MAX_V: usize = 10;
+/// 横版最多同时显示几个标签
+pub const STRIP_MAX_H: usize = 3;
+/// 标签之间的间隙
+pub const STRIP_GAP: f32 = 4.0;
+/// 滚动箭头按钮的边长
+pub const STRIP_ARROW: f32 = 18.0;
+/// 竖版"+"占位的大小
+pub const STRIP_ADD_V: f32 = 26.0;
+/// 横版"+"占位的宽度
+pub const STRIP_ADD_H: f32 = 26.0;
+
+/// 磁块尺寸预设：大 / 小 / 卡片
+pub const PRESET_SIZES: [(f32, f32); 3] = [(120.0, 120.0), (80.0, 80.0), (120.0, 60.0)];
+
+/// 长度为 win 的滑动窗口里最大的元素和（用于给标签条预留稳定的空间）
+fn max_window_sum(sizes: &[f32], win: usize, gap: f32) -> f32 {
+    if sizes.is_empty() {
+        return 0.0;
+    }
+    let win = win.clamp(1, sizes.len());
+    let mut best: f32 = 0.0;
+    for s in 0..=(sizes.len() - win) {
+        let sum: f32 = sizes[s..s + win].iter().sum::<f32>() + gap * (win as f32 - 1.0);
+        best = best.max(sum);
+    }
+    best
+}
+
+/// 随机标签底色：中等饱和、偏暗一点，白字压上去看得清
+pub fn rand_tag_bg() -> [u8; 4] {
+    use std::time::{SystemTime, UNIX_EPOCH};
+    let seed = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_nanos() as u64)
+        .unwrap_or(0x9E37_79B9_7F4A_7C15)
+        ^ (std::process::id() as u64).wrapping_mul(0x1000_0001);
+    let mut x = seed | 1;
+    // xorshift64
+    x ^= x << 13;
+    x ^= x >> 7;
+    x ^= x << 17;
+    let h = (x % 360) as f32 / 360.0;
+    let [r, g, b] = hsv_to_rgb(h, 0.55, 0.62);
+    [r, g, b, 205]
+}
+
+fn hsv_to_rgb(h: f32, s: f32, v: f32) -> [u8; 3] {
+    let h6 = (h.fract() * 6.0).clamp(0.0, 6.0);
+    let i = h6.floor() as i32;
+    let f = h6 - i as f32;
+    let p = v * (1.0 - s);
+    let q = v * (1.0 - s * f);
+    let t = v * (1.0 - s * (1.0 - f));
+    let (r, g, b) = match i % 6 {
+        0 => (v, t, p),
+        1 => (q, v, p),
+        2 => (p, v, t),
+        3 => (p, q, v),
+        4 => (t, p, v),
+        _ => (v, p, q),
+    };
+    [
+        (r.clamp(0.0, 1.0) * 255.0).round() as u8,
+        (g.clamp(0.0, 1.0) * 255.0).round() as u8,
+        (b.clamp(0.0, 1.0) * 255.0).round() as u8,
+    ]
+}
+
+/// 可选字体族（key, 显示名, 字体文件名）。key 为空表示默认字体。
+pub const FONT_LIST: &[(&str, &str, &str)] = &[
+    ("", "默认（黑体）", "simhei.ttf"),
+    ("heiti", "黑体", "simhei.ttf"),
+    ("yahei", "微软雅黑", "msyh.ttc"),
+    ("deng", "等线", "Deng.ttf"),
+    ("song", "宋体", "simsun.ttc"),
+    ("kai", "楷体", "simkai.ttf"),
+    ("fang", "仿宋", "simfang.ttf"),
+    ("consolas", "Consolas", "consola.ttf"),
+];
+
+pub fn font_file(key: &str) -> &'static str {
+    FONT_LIST
+        .iter()
+        .find(|(k, _, _)| *k == key)
+        .map(|(_, _, f)| *f)
+        .unwrap_or("simhei.ttf")
+}
+
+pub fn font_label(key: &str) -> &'static str {
+    FONT_LIST
+        .iter()
+        .find(|(k, _, _)| *k == key)
+        .map(|(_, l, _)| *l)
+        .unwrap_or("默认（黑体）")
+}

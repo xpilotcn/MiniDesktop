@@ -1,0 +1,18 @@
+# 构建产物
+/target
+/minidesktop.exe
+
+# 本机配置与备份（含本地路径，不进仓库）
+/config.json
+config.json.bak-*
+
+# 调试与实测产物
+/tools/qa/
+/icon-check.png
+/imported-tiles.png
+/qa.flag
+/handle-preview.flag
+
+# 个人笔记与规范（仅本地）
+/AGENTS.md
+/docs/开发笔记.md
