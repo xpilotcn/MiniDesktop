@@ -129,6 +129,10 @@ pub struct App {
     settings_base: Option<Config>,
     /// 标签条滚动窗口的起始下标
     strip_start: usize,
+    /// 上一帧画出来的分组标签矩形（磁块拖到标签上松手 → 改归属，落点按这里判）
+    strip_pills: Vec<(usize, Rect)>,
+    /// 正被拖着的磁块压住的标签（重叠最多且够明显的那条），松手就归到这个分组
+    strip_drop: Option<usize>,
     /// 上一帧选中的分组（只在切换分组时把标签条自动滚到它那里）
     strip_active: usize,
     /// 位置变了之后延后落盘的时刻
@@ -203,6 +207,8 @@ impl App {
             settings_open: false,
             settings_base: None,
             strip_start: 0,
+            strip_pills: Vec::new(),
+            strip_drop: None,
             strip_active: usize::MAX,
             pos_save_at: None,
             drag_tile: None,
@@ -262,7 +268,9 @@ impl App {
             match qa.as_str() {
                 "tile" => {
                     if let Some(t) = self.cfg.group().and_then(|g| g.tiles.first()).cloned() {
-                        self.tile_draft = Some(crate::dialogs::TileDraft::new(0, &t, false));
+                        let gi = self.cfg.active_group;
+                        self.tile_draft =
+                            Some(crate::dialogs::TileDraft::new(0, &t, false, gi));
                     }
                 }
                 "group" => {
@@ -1127,6 +1135,15 @@ fn handle_size() -> (f32, f32) {
         let strip_h = self.cfg.strip_h();
         let fs = self.cfg.group_fs();
         let fam = family_of(&self.cfg.group_font_family);
+        // 正拖着的磁块占的那块矩形：高亮和松手落点都按"磁块与标签的重叠面积"判，
+        // 不再只看指针——贴着标签边一碰就亮，压住大半就一直亮着，随时松手都能丢进去
+        let drag_box: Option<Rect> = match (self.drag_tile, ptr) {
+            (Some(_), Some(p)) => Some(Rect::from_min_size(
+                p - self.drag_grab,
+                Vec2::new(self.cfg.tile_w.max(1.0), self.cfg.tile_h.max(1.0)),
+            )),
+            _ => None,
+        };
 
         // 标签条一次最多露几个（含"+"）：竖版 10、横版 3。超了只在这条里滚动，面板不再变长/变宽。
         let cap = self.cfg.strip_cap(vertical).max(1);
@@ -1222,6 +1239,7 @@ fn handle_size() -> (f32, f32) {
                             }
                         }
                     }
+                    // 磁块拖到标签上的高亮统一在下面按重叠面积画，这一分支只保留分组自身拖动的金框
                     if resp.clicked() && self.tile_menu.is_none() && self.group_menu.is_none() {
                         switch_to = Some(i);
                     }
@@ -1325,6 +1343,7 @@ fn handle_size() -> (f32, f32) {
                             }
                         }
                     }
+                    // 磁块拖到标签上的高亮统一在下面按重叠面积画，这一分支只保留分组自身拖动的金框
                     if resp.clicked() && self.tile_menu.is_none() && self.group_menu.is_none() {
                         switch_to = Some(i);
                     }
@@ -1441,6 +1460,60 @@ fn handle_size() -> (f32, f32) {
             }
         }
 
+        // 记下这一帧各标签的位置：磁块拖过来松手时按它判落点
+        self.strip_pills = pills.clone();
+
+        // 磁块被拎着时：按"磁块矩形与标签矩形"的重叠面积选目标，重叠最多的那条整条亮起。
+        // 只要真碰上一点（重叠 > 1px²）就亮；压住大半后自然是这条赢，一直亮着；松手就归到它。
+        // 验收开关 drag-preview.flag：没有真拖动时，假装磁块正压在第 2 条标签上，方便截图核对高亮
+        self.strip_drop = None;
+        let drop_box: Option<Rect> = drag_box.or_else(|| {
+            if drag_preview() && self.strip_pills.len() > 1 {
+                self.strip_pills.get(1).map(|(_, r)| {
+                    Rect::from_center_size(
+                        r.center(),
+                        Vec2::new(self.cfg.tile_w.max(1.0), self.cfg.tile_h.max(1.0)),
+                    )
+                })
+            } else {
+                None
+            }
+        });
+        if let Some(dr) = drop_box {
+            let mut best: Option<(usize, f32)> = None;
+            for (i, r) in self.strip_pills.iter() {
+                let it = r.intersect(dr);
+                if it.is_positive() {
+                    let ratio = it.area() / r.area().max(1.0);
+                    if best.map(|(_, b)| ratio > b).unwrap_or(true) {
+                        best = Some((*i, ratio));
+                    }
+                }
+            }
+            if let Some((i, _)) = best {
+                // 不设比例闸门：碰到就亮，避免"已经压上去了却没反应"
+                self.strip_drop = Some(i);
+            }
+            if let Some(i) = self.strip_drop {
+                if let Some(r) = self.strip_pills.iter().find(|(k, _)| *k == i).map(|(_, r)| *r)
+                {
+                    let p = ui.painter();
+                    // 淡淡一层光晕 + 贴边亮绿框：不盖住标签文字，又能一眼看出"松手就丢这里"
+                    p.rect_filled(
+                        r.expand(3.0),
+                        8.0,
+                        Color32::from_rgba_unmultiplied(120, 240, 180, 46),
+                    );
+                    p.rect_stroke(
+                        r.expand(2.5),
+                        7.0,
+                        Stroke::new(3.0, Color32::from_rgb(150, 255, 190)),
+                        StrokeKind::Middle,
+                    );
+                }
+            }
+        }
+
         if let Some((i, r)) = menu_for {
             self.cfg.active_group = i;
             self.group_menu = Some((i, r));
@@ -1517,7 +1590,8 @@ fn handle_size() -> (f32, f32) {
     fn start_add_tile(&mut self) {
         let count = self.cfg.group().map(|g| g.tiles.len()).unwrap_or(0);
         let nt = self.cfg.new_tile();
-        self.tile_draft = Some(TileDraft::new(count, &nt, true));
+        let gi = self.cfg.active_group;
+        self.tile_draft = Some(TileDraft::new(count, &nt, true, gi));
     }
 
     fn draw_grid(&mut self, ui: &mut Ui, content_top: f32) {
@@ -1528,9 +1602,10 @@ fn handle_size() -> (f32, f32) {
         let gap = self.cfg.tile_gap.clamp(0.0, 40.0);
         let size = Vec2::new(self.cfg.tile_w.max(1.0), self.cfg.tile_h.max(1.0));
         let count = self.cfg.group().map(|g| g.tiles.len()).unwrap_or(0);
-        // 新建磁块还没保存时，网格末尾先画一块"预览磁块"（不写进配置）
+        // 新建磁块还没保存时，网格末尾先画一块"预览磁块"（不写进配置）；
+        // 分类选的是别的分组时不画，免得预览落在当前分组、保存后却跑到别处
         let preview: Option<Tile> = match &self.tile_draft {
-            Some(d) if d.is_new => Some(d.apply()),
+            Some(d) if d.is_new && d.group == self.cfg.active_group => Some(d.apply()),
             _ => None,
         };
         let total = count + usize::from(preview.is_some());
@@ -1801,8 +1876,21 @@ fn handle_size() -> (f32, f32) {
         // 拖动排序：松手时落到指针所在格
         if let Some(from) = self.drag_tile {
             if ui.ctx().input(|i| i.pointer.any_released()) {
-                let to = ptr.and_then(|p| slots.iter().position(|r| r.contains(p)));
-                if let Some(to) = to {
+                // 落在分组标签上 = 改归属（高亮的那条就是目标，标签由 draw_strip 画在前面）
+                let over_pill = self.strip_drop;
+                if let Some(gi) = over_pill.filter(|gi| *gi != self.cfg.active_group) {
+                    let ai = self.cfg.active_group;
+                    let ok = gi < self.cfg.groups.len()
+                        && ai < self.cfg.groups.len()
+                        && from < self.cfg.groups[ai].tiles.len();
+                    if ok {
+                        let t = self.cfg.groups[ai].tiles.remove(from);
+                        self.cfg.groups[gi].tiles.push(t);
+                        self.cfg.fixup();
+                        self.cfg.save();
+                        self.strip_active = self.cfg.active_group;
+                    }
+                } else if let Some(to) = ptr.and_then(|p| slots.iter().position(|r| r.contains(p))) {
                     let to = to.min(count);
                     if to != from {
                         if let Some(g) = self.cfg.group_mut() {
@@ -1816,6 +1904,7 @@ fn handle_size() -> (f32, f32) {
                     }
                 }
                 self.drag_tile = None;
+                self.strip_drop = None;
                 ui.ctx().request_repaint();
             } else {
                 ui.ctx().request_repaint_after(std::time::Duration::from_millis(60));
@@ -2065,7 +2154,8 @@ fn handle_size() -> (f32, f32) {
             match k {
                 0 => {
                     if let Some(t) = self.cfg.group().and_then(|g| g.tiles.get(idx)).cloned() {
-                        self.tile_draft = Some(TileDraft::new(idx, &t, false));
+                        let gi = self.cfg.active_group;
+                        self.tile_draft = Some(TileDraft::new(idx, &t, false, gi));
                     }
                 }
                 _ => {
@@ -2138,12 +2228,13 @@ fn handle_size() -> (f32, f32) {
     /// 把弹窗草稿实时写进配置：磁块设置/分组编辑的改动立刻反映到主界面
     fn apply_drafts(&mut self) {
         if let Some(d) = &self.tile_draft {
-            // 新建磁块还没保存：配置里没有它，预览块每帧由 draw_grid 现画，这里不写配置
-            if !d.is_new {
+            // 新建磁块还没保存：配置里没有它，预览块每帧由 draw_grid 现画，这里不写配置；
+            // 分类改成别的分组时也不写（真正的搬动留到点「保存」，取消才好整体回滚）
+            if !d.is_new && d.group == d.origin {
                 let t = d.apply();
                 let idx = d.idx;
-                let ai = self.cfg.active_group;
-                if let Some(g) = self.cfg.groups.get_mut(ai) {
+                let gi = d.origin;
+                if let Some(g) = self.cfg.groups.get_mut(gi) {
                     if idx < g.tiles.len() {
                         g.tiles[idx] = t;
                     }
@@ -2167,17 +2258,29 @@ fn handle_size() -> (f32, f32) {
     fn show_dialogs(&mut self, ctx: &egui::Context) {
         let mut closed = false;
         if let Some(mut d) = self.tile_draft.take() {
-            match dialogs::tile_dialog(ctx, &mut d) {
+            let names: Vec<String> = self.cfg.groups.iter().map(|g| g.name.clone()).collect();
+            match dialogs::tile_dialog(ctx, &mut d, &names) {
                 DlgResult::None => self.tile_draft = Some(d),
                 DlgResult::Save => {
                     let t = d.apply();
-                    if let Some(g) = self.cfg.group_mut() {
-                        if d.is_new {
-                            // 新建磁块到这一步才真正落地
+                    if d.is_new {
+                        // 新建磁块到这一步才真正落地（落到分类下拉选中的分组）
+                        if let Some(g) = self.cfg.groups.get_mut(d.group) {
                             g.tiles.push(t);
-                        } else if d.idx < g.tiles.len() {
-                            g.tiles[d.idx] = t;
                         }
+                    } else if d.group == d.origin {
+                        if let Some(g) = self.cfg.groups.get_mut(d.origin) {
+                            if d.idx < g.tiles.len() {
+                                g.tiles[d.idx] = t;
+                            }
+                        }
+                    } else if d.group < self.cfg.groups.len()
+                        && d.origin < self.cfg.groups.len()
+                        && d.idx < self.cfg.groups[d.origin].tiles.len()
+                    {
+                        // 分类变了：从原分组摘掉，摆到目标分组末尾
+                        self.cfg.groups[d.origin].tiles.remove(d.idx);
+                        self.cfg.groups[d.group].tiles.push(t);
                     }
                     self.cfg.save();
                     self.last_hover = self.now(ctx);
@@ -2185,9 +2288,11 @@ fn handle_size() -> (f32, f32) {
                 }
                 DlgResult::Cancel => {
                     // 新建的磁块取消 → 配置里本来就没它，丢弃草稿即可；编辑中的 → 复原成打开时的样子
-                    if let Some(g) = self.cfg.group_mut() {
-                        if !d.is_new && d.idx < g.tiles.len() {
-                            g.tiles[d.idx] = d.base.clone();
+                    if !d.is_new {
+                        if let Some(g) = self.cfg.groups.get_mut(d.origin) {
+                            if d.idx < g.tiles.len() {
+                                g.tiles[d.idx] = d.base.clone();
+                            }
                         }
                     }
                     self.last_hover = self.now(ctx);
