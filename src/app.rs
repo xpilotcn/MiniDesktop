@@ -9,8 +9,8 @@ use egui::{
 use raw_window_handle::HasRawWindowHandle;
 use crate::bg::Wallpaper;
 use crate::config::{
-    font_file, Action, BgMode, Config, Dock, Layout, Tile, GROUP_NAME_MAX, MID_GAP, STRIP_ADD_H,
-    STRIP_ADD_V, STRIP_ARROW, STRIP_GAP, TILE_NAME_MAX, VPAD,
+    font_file, Action, BgMode, Config, Dock, Layout, Tile, GRID_BAR, GROUP_NAME_MAX, MID_GAP,
+    STRIP_ADD_H, STRIP_ADD_V, STRIP_ARROW, STRIP_GAP, TILE_NAME_MAX, VPAD,
 };
 use crate::dialogs::{self, DlgResult, GroupDraft, SettingsOut, TileDraft};
 use crate::platform::{self, AppEvent, TrayCmd};
@@ -146,6 +146,12 @@ pub struct App {
     panel_extra: Vec2,
     /// 本帧内容超出面板可绘区域的量
     panel_over: Vec2,
+    /// 实测：面板顶到网格顶的偏移（用来精确算面板高度，别让最后一行被裁）
+    grid_off: f32,
+    /// 磁块网格的滚动位置（超出行/列上限时生效，不写进配置）
+    grid_scroll: Vec2,
+    /// 拖滚动条时要跳到的位置：只在拖动/点击期间喂给 ScrollArea，避免每帧回喂把滚轮吃掉
+    grid_seek: Option<Vec2>,
     /// 收起后多久才允许再展开（吸附收起时指针就在旁边，立刻展开会"弹回去"）
     expand_at: f64,
     wall: Wallpaper,
@@ -207,6 +213,9 @@ impl App {
             base_size: (0.0, 0.0),
             panel_extra: Vec2::ZERO,
             panel_over: Vec2::ZERO,
+            grid_off: 0.0,
+            grid_scroll: Vec2::ZERO,
+            grid_seek: None,
             expand_at: 0.0,
             wall: Wallpaper::new(),
             fonts_key,
@@ -978,6 +987,33 @@ fn handle_size() -> (f32, f32) {
                     self.cfg.save();
                     self.dlog(&format!("theme -> {}", self.cfg.theme.label()));
                 }
+
+                // 新增磁块按钮：在主题按钮左边，和网格末尾的「+」槽同一套流程
+                ui.add_space(2.0);
+                let (prect, presp) = ui.allocate_exact_size(Vec2::new(24.0, 20.0), Sense::click());
+                if presp.hovered() {
+                    ui.painter()
+                        .circle_filled(prect.center(), 8.0, Color32::from_white_alpha(30));
+                }
+                let pc = if presp.hovered() {
+                    Color32::from_rgb(150, 240, 190)
+                } else {
+                    Color32::from_white_alpha(150)
+                };
+                let ctr = prect.center();
+                let r = 4.6;
+                let p = ui.painter();
+                p.line_segment(
+                    [Pos2::new(ctr.x - r, ctr.y), Pos2::new(ctr.x + r, ctr.y)],
+                    Stroke::new(1.7, pc),
+                );
+                p.line_segment(
+                    [Pos2::new(ctr.x, ctr.y - r), Pos2::new(ctr.x, ctr.y + r)],
+                    Stroke::new(1.7, pc),
+                );
+                if presp.clicked() || click_in(ui, prect) {
+                    self.start_add_tile();
+                }
             });
         });
 
@@ -990,13 +1026,13 @@ fn handle_size() -> (f32, f32) {
                 ui.horizontal_top(|ui| {
                     ui.spacing_mut().item_spacing.x = MID_GAP;
                     self.draw_strip(ui, true);
-                    self.draw_grid(ui);
+                    self.draw_grid(ui, bg.min.y);
                 });
             }
             Layout::Horizontal => {
                 // 标签条已经在标题行里跟设置/关闭并排画过了，这里只画磁块
                 ui.spacing_mut().item_spacing.y = MID_GAP;
-                self.draw_grid(ui);
+                self.draw_grid(ui, bg.min.y);
             }
         }
 
@@ -1006,7 +1042,7 @@ fn handle_size() -> (f32, f32) {
         } else {
             bg.min.x
         };
-        let drag_x1 = (bg.max.x - 74.0).max(drag_x0 + 24.0);
+        let drag_x1 = (bg.max.x - 108.0).max(drag_x0 + 24.0);
         let drag_rect = Rect::from_min_size(
             Pos2::new(drag_x0, bg.min.y + 4.0),
             Vec2::new(drag_x1 - drag_x0, 22.0),
@@ -1476,9 +1512,19 @@ fn handle_size() -> (f32, f32) {
         vis
     }
 
-    fn draw_grid(&mut self, ui: &mut Ui) {
-        let cols = self.cfg.cols.max(1);
-        let rows = self.cfg.rows.max(1);
+    /// 新增磁块：只开设置窗 + 在网格末尾画一块"预览磁块"，配置里什么都不加；
+    /// 点「保存」才真正落地，点「取消」预览块直接消失。标题栏的「＋」和网格里的「+」槽都走这里。
+    fn start_add_tile(&mut self) {
+        let count = self.cfg.group().map(|g| g.tiles.len()).unwrap_or(0);
+        let nt = self.cfg.new_tile();
+        self.tile_draft = Some(TileDraft::new(count, &nt, true));
+    }
+
+    fn draw_grid(&mut self, ui: &mut Ui, content_top: f32) {
+        let cols = self.cfg.grid_cols();
+        let rows = self.cfg.grid_rows();
+        let view_cols = self.cfg.view_cols();
+        let view_rows = self.cfg.view_rows();
         let gap = self.cfg.tile_gap.clamp(0.0, 40.0);
         let size = Vec2::new(self.cfg.tile_w.max(1.0), self.cfg.tile_h.max(1.0));
         let count = self.cfg.group().map(|g| g.tiles.len()).unwrap_or(0);
@@ -1507,11 +1553,59 @@ fn handle_size() -> (f32, f32) {
         }
         let mut hover_tip: Option<(usize, Rect)> = None;
 
-        ui.vertical(|ui| {
-            ui.spacing_mut().item_spacing = Vec2::new(gap, gap);
-            for _r in 0..rows {
-                ui.horizontal(|ui| {
-                    for _c in 0..cols {
+        // 可视区（一屏最多 10 行 / 10 列）与内容区（实际行×列）分开算：
+        // 内容超出就在可视区里滚动，面板本身永远只按可视区大小长，磁块不会被panel边缘截断。
+        let view = Vec2::new(
+            view_cols as f32 * size.x + (view_cols - 1) as f32 * gap,
+            view_rows as f32 * size.y + (view_rows - 1) as f32 * gap,
+        );
+        let content = Vec2::new(
+            cols as f32 * size.x + (cols - 1) as f32 * gap,
+            rows as f32 * size.y + (rows - 1) as f32 * gap,
+        );
+        let max_scroll = Vec2::new(
+            (content.x - view.x).max(0.0),
+            (content.y - view.y).max(0.0),
+        );
+        self.grid_scroll.x = self.grid_scroll.x.clamp(0.0, max_scroll.x);
+        self.grid_scroll.y = self.grid_scroll.y.clamp(0.0, max_scroll.y);
+        let origin = ui.cursor().min;
+        // 实测"面板顶 → 网格顶"的偏移：面板顶 = 内容区顶 - 上内边距(VPAD)
+        {
+            let off = origin.y - (content_top - crate::config::VPAD);
+            if off.is_finite() && off >= 0.0 {
+                self.grid_off = off;
+            }
+        }
+
+        if let Some(seek) = self.grid_seek {
+            self.grid_scroll = seek;
+        }
+        let mut sa = egui::ScrollArea::both()
+            .id_salt("tile_grid")
+            .max_width(view.x)
+            .max_height(view.y)
+            .auto_shrink([false, false])
+            // 自绘那条可变色滚动条，egui 自带的关掉，免得两条叠在一起
+            .scroll_bar_visibility(egui::containers::scroll_area::ScrollBarVisibility::AlwaysHidden)
+            .scroll_source(egui::containers::scroll_area::ScrollSource {
+                // 拖动磁块排序要吃掉指针拖动，所以滚动区自己不接管拖拽
+                drag: egui::containers::scroll_area::DragScroll::Never,
+                mouse_wheel: true,
+                scroll_bar: false,
+            });
+        if let Some(seek) = self.grid_seek {
+            sa = sa
+                .horizontal_scroll_offset(seek.x)
+                .vertical_scroll_offset(seek.y);
+        }
+        let out = sa
+            .show(ui, |ui| {
+            ui.vertical(|ui| {
+                ui.spacing_mut().item_spacing = Vec2::new(gap, gap);
+                for _r in 0..rows {
+                    ui.horizontal(|ui| {
+                        for _c in 0..cols {
                         let idx = slots.len();
                         let (rect, resp) =
                             ui.allocate_exact_size(size, Sense::click_and_drag());
@@ -1653,8 +1747,27 @@ fn handle_size() -> (f32, f32) {
                         }
                     }
                 });
-            }
+                }
+            });
         });
+
+        // 滚轮/滚动区自己算出的偏移量回写；拖动滚动条期间以拖动目标为准，偏离超过阈值就继续喂
+        let landed = Vec2::new(
+            out.state.offset().x.clamp(0.0, max_scroll.x),
+            out.state.offset().y.clamp(0.0, max_scroll.y),
+        );
+        match self.grid_seek {
+            Some(seek) if (landed - seek).length() < 1.5 => {
+                self.grid_scroll = landed;
+                self.grid_seek = None;
+            }
+            Some(seek) => self.grid_scroll = seek,
+            None => self.grid_scroll = landed,
+        }
+
+        // 自绘滚动条：细、会缓慢变色，鼠标靠近/拖动时变宽
+        let pad = self.cfg.panel_pad.clamp(0.0, 40.0);
+        self.draw_grid_bars(ui, origin, view, content, max_scroll, pad);
 
         // 备注提示：画在面板内部的浮层（egui 自带 tooltip 会被窗口边界裁掉）
         if let Some((i, r)) = hover_tip {
@@ -1722,11 +1835,145 @@ fn handle_size() -> (f32, f32) {
             self.menu_at = ui.ctx().input(|i| i.time);
         }
         if add {
-            // 新增磁块：只开设置窗 + 在网格末尾画一块"预览磁块"，
-            // 配置里什么都不加；点「保存」才真正落地，点「取消」预览块直接消失
-            let nt = self.cfg.new_tile();
-            self.tile_draft = Some(TileDraft::new(count, &nt, true));
+            self.start_add_tile();
         }
+    }
+
+    /// 自绘网格滚动条：竖条贴在网格右侧、横条贴在网格下方（都在面板为它预留的窄通道里）。
+    /// 平时 4px 细条、色相缓慢循环；鼠标靠近变 7px、按住拖动变 8px，拖动/滚动都能改`self.grid_scroll`。
+    fn draw_grid_bars(
+        &mut self,
+        ui: &mut Ui,
+        origin: Pos2,
+        view: Vec2,
+        content: Vec2,
+        max_scroll: Vec2,
+        pad: f32,
+    ) {
+        let need_v = max_scroll.y > 0.5;
+        let need_h = max_scroll.x > 0.5;
+        if !need_v && !need_h {
+            return;
+        }
+        // 滚动条不贴边：放在"磁块外沿 → 面板边框"之间的正中间
+        let lane = GRID_BAR + pad.max(0.0);
+        let t = ui.input(|i| i.time) as f32;
+        let hue = (t * 0.08) % 1.0;
+        let idle = Color32::from(egui::ecolor::Hsva::new(hue, 0.50, 0.95, 0.55));
+        let hot = Color32::from(egui::ecolor::Hsva::new(hue, 0.62, 1.0, 0.95));
+        let track_c = Color32::from_white_alpha(26);
+
+        if need_v {
+            let hit = Rect::from_min_size(
+                Pos2::new(origin.x + view.x, origin.y),
+                Vec2::new(lane, view.y),
+            );
+            let resp = ui.interact(hit, ui.id().with("grid_vbar"), Sense::click_and_drag());
+            let w = if resp.dragged() {
+                8.0
+            } else if resp.hovered() {
+                7.0
+            } else {
+                4.0
+            };
+            let cx = hit.center().x;
+            let p = ui.painter();
+            p.rect_filled(
+                Rect::from_min_max(
+                    Pos2::new(cx - 2.0, origin.y),
+                    Pos2::new(cx + 2.0, origin.y + view.y),
+                ),
+                2.0,
+                track_c,
+            );
+            let span = (view.y - 0.0).max(1.0);
+            let (off, maxs) = (
+                self.grid_seek.map(|s| s.y).unwrap_or(self.grid_scroll.y),
+                max_scroll.y,
+            );
+            let len = ((span / content.y) * span).clamp(24.0, span);
+            let y = origin.y + (off / maxs) * (span - len);
+            let hr = Rect::from_min_max(
+                Pos2::new(cx - w * 0.5, y),
+                Pos2::new(cx + w * 0.5, y + len),
+            );
+            p.rect_filled(hr, w * 0.5, if resp.hovered() || resp.dragged() { hot } else { idle });
+            if resp.dragged() {
+                let d = resp.drag_delta().y;
+                let travel = (span - len).max(1.0);
+                self.grid_seek = Some(Vec2::new(
+                    self.grid_seek.map(|s| s.x).unwrap_or(self.grid_scroll.x),
+                    (off + d / travel * maxs).clamp(0.0, maxs),
+                ));
+                ui.ctx().request_repaint();
+            } else if resp.clicked() {
+                if let Some(q) = resp.interact_pointer_pos() {
+                    let frac = ((q.y - origin.y - len * 0.5) / (span - len).max(1.0)).clamp(0.0, 1.0);
+                    self.grid_seek = Some(Vec2::new(
+                        self.grid_seek.map(|s| s.x).unwrap_or(self.grid_scroll.x),
+                        frac * maxs,
+                    ));
+                }
+            }
+        }
+
+        if need_h {
+            let hit = Rect::from_min_size(
+                Pos2::new(origin.x, origin.y + view.y),
+                Vec2::new(view.x, lane),
+            );
+            let resp = ui.interact(hit, ui.id().with("grid_hbar"), Sense::click_and_drag());
+            let w = if resp.dragged() {
+                8.0
+            } else if resp.hovered() {
+                7.0
+            } else {
+                4.0
+            };
+            let cy = hit.center().y;
+            let p = ui.painter();
+            p.rect_filled(
+                Rect::from_min_max(
+                    Pos2::new(origin.x, cy - 2.0),
+                    Pos2::new(origin.x + view.x, cy + 2.0),
+                ),
+                2.0,
+                track_c,
+            );
+            let span = view.x.max(1.0);
+            let (off, maxs) = (
+                self.grid_seek.map(|s| s.x).unwrap_or(self.grid_scroll.x),
+                max_scroll.x,
+            );
+            let len = ((span / content.x) * span).clamp(24.0, span);
+            let x = origin.x + (off / maxs) * (span - len);
+            let hr = Rect::from_min_max(
+                Pos2::new(x, cy - w * 0.5),
+                Pos2::new(x + len, cy + w * 0.5),
+            );
+            p.rect_filled(hr, w * 0.5, if resp.hovered() || resp.dragged() { hot } else { idle });
+            if resp.dragged() {
+                let d = resp.drag_delta().x;
+                let travel = (span - len).max(1.0);
+                self.grid_seek = Some(Vec2::new(
+                    (off + d / travel * maxs).clamp(0.0, maxs),
+                    self.grid_seek.map(|s| s.y).unwrap_or(self.grid_scroll.y),
+                ));
+                ui.ctx().request_repaint();
+            } else if resp.clicked() {
+                if let Some(q) = resp.interact_pointer_pos() {
+                    let frac = ((q.x - origin.x - len * 0.5) / (span - len).max(1.0)).clamp(0.0, 1.0);
+                    self.grid_seek = Some(Vec2::new(
+                        frac * maxs,
+                        self.grid_seek.map(|s| s.y).unwrap_or(self.grid_scroll.y),
+                    ));
+                }
+            }
+        }
+
+        // 滚动条可见时让色相继续走
+        ui.ctx()
+            .request_repaint_after(std::time::Duration::from_millis(120));
     }
 
     // ---------------- 弹窗 ----------------
@@ -2061,7 +2308,22 @@ impl eframe::App for App {
         }
 
         // 面板尺寸 = 公式基准 + 实测溢出补偿（磁块间距调大后不会被裁掉）
-        let base = self.cfg.panel_size();
+        let base0 = self.cfg.panel_size();
+        // 高度按"实测的标题行→网格顶偏移"重算：公式里 TITLE_H/pad 与实际布局差几个像素，
+        // 会整行把最后一行磁块裁在面板外；这里直接用真实偏移给高度（首帧还没测到时先用公式）。
+        let base = if self.grid_off > 0.0 {
+            let bar = if self.cfg.need_hbar() {
+                crate::config::GRID_BAR
+            } else {
+                0.0
+            };
+            (
+                base0.0,
+                self.grid_off + self.cfg.view_h() + bar + crate::config::VPAD,
+            )
+        } else {
+            base0
+        };
         if base != self.base_size {
             self.base_size = base;
             self.panel_extra = Vec2::ZERO;

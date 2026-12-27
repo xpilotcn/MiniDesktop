@@ -510,7 +510,7 @@ impl Config {
     /// 兼容旧配置：旧版只有 color 一个单色字段
     pub fn fixup(&mut self) {
         self.version = CONFIG_VERSION;
-        self.cols = self.cols.clamp(1, 12);
+        self.cols = self.cols.clamp(1, 30);
         self.rows = self.rows.clamp(1, 30);
         // 磁块宽高：老配置只有 tile_size（正方形），新配置分开存
         if self.tile_size <= 0.0 {
@@ -657,34 +657,91 @@ impl Config {
         (self.group_fs() + 15.0).max(28.0)
     }
 
+    /// 网格内容行数：放下所有磁块（含末尾 + 槽）实际需要的行数。
+    /// 只按内容算，不再按「行数」设置撑高，所以面板高度/宽度总是贴着磁块自适应；
+    /// 磁块再多也不会被面板边界截掉，超出可视范围的部分靠滚动条滚动查看。
+    pub fn grid_rows(&self) -> usize {
+        let cols = self.cols.max(1);
+        let n = self.group().map(|g| g.tiles.len()).unwrap_or(0) + 1;
+        n.div_ceil(cols).max(1)
+    }
+
+    /// 网格实际要画的列数
+    pub fn grid_cols(&self) -> usize {
+        self.cols.max(1)
+    }
+
+    /// 一屏最多显示的行数：内容行数、设定行数、10 行上限三者取小（超出就出滚动条）
+    pub fn view_rows(&self) -> usize {
+        self.grid_rows()
+            .min(self.rows.max(1))
+            .min(GRID_MAX_ROWS)
+    }
+
+    /// 一屏最多显示的列数
+    pub fn view_cols(&self) -> usize {
+        self.grid_cols().min(GRID_MAX_COLS)
+    }
+
+    /// 行数超出可视范围 → 需要竖向滚动条
+    pub fn need_vbar(&self) -> bool {
+        self.grid_rows() > self.view_rows()
+    }
+
+    /// 列数超出可视范围 → 需要横向滚动条
+    pub fn need_hbar(&self) -> bool {
+        self.grid_cols() > self.view_cols()
+    }
+
     /// 面板尺寸。
     /// 左右边距（panel_pad）的基准：左侧量到分组标签条外沿、右侧量到最右一列磁块外沿，
     /// 所以两边留白恒等；标签条与磁块之间是固定留白（MID_GAP），不跟着边距一起变，
     /// 这样调左右边距只会让两侧边框同步增减。
     /// 上下内边距固定（VPAD），不开放调节。
     /// 宽高都把 tile_gap 算进去了，间距调大时面板跟着长，磁块不会被面板裁掉。
+    /// 可视区（一屏最多 10 行 / 10 列那一块）的宽高
+    pub fn view_w(&self) -> f32 {
+        let gap = self.tile_gap.clamp(0.0, 40.0);
+        let cols = self.view_cols() as f32;
+        cols * self.tile_w.max(1.0) + (cols - 1.0) * gap
+    }
+
+    pub fn view_h(&self) -> f32 {
+        let gap = self.tile_gap.clamp(0.0, 40.0);
+        let rows = self.view_rows() as f32;
+        rows * self.tile_h.max(1.0) + (rows - 1.0) * gap
+    }
+
     pub fn panel_size(&self) -> (f32, f32) {
         let gap = self.tile_gap.clamp(0.0, 40.0);
         let pad = self.panel_pad.clamp(0.0, 40.0);
         let mid = MID_GAP;
         let strip_w = self.strip_w();
         let strip_h = self.strip_h();
-        let cols = self.cols.max(1) as f32;
-        let rows = self.used_rows();
+        let cols = self.view_cols() as f32;
+        let rows = self.view_rows() as f32;
         let tw = self.tile_w.max(1.0);
         let th = self.tile_h.max(1.0);
         let grid_w = cols * tw + (cols - 1.0) * gap;
         let grid_h = rows * th + (rows - 1.0) * gap;
+        // 需要滚动条时，在滚动方向那侧留一条窄通道给自绘滚动条
+        let bar = if self.need_vbar() || self.need_hbar() {
+            GRID_BAR
+        } else {
+            0.0
+        };
         match self.layout {
             // 竖版：pad | 标签条 | MID | 磁块 | pad；竖向：标题 24 + pad + 内容
             Layout::Vertical => (
-                pad * 2.0 + strip_w + mid + grid_w,
-                grid_h.max(self.strip_stack_h()) + pad + TITLE_H + VPAD * 2.0,
+                pad * 2.0 + strip_w + mid + grid_w + bar,
+                grid_h.max(self.strip_stack_h()) + pad + TITLE_H + VPAD * 2.0
+                    + if self.need_hbar() { GRID_BAR } else { 0.0 },
             ),
             // 横版：标签条已经和设置/关闭按钮同处标题行，不再单独占一行高度
             Layout::Horizontal => (
-                grid_w.max(self.strip_stack_w()) + pad * 2.0,
-                grid_h + pad + TITLE_H.max(strip_h) + VPAD * 2.0,
+                grid_w.max(self.strip_stack_w()) + pad * 2.0 + bar,
+                grid_h + pad + TITLE_H.max(strip_h) + VPAD * 2.0
+                    + if self.need_vbar() { GRID_BAR } else { 0.0 },
             ),
         }
     }
@@ -737,6 +794,11 @@ impl Config {
 
 /// 面板上下内边距（固定，界面上不开放调节）
 pub const VPAD: f32 = 8.0;
+/// 一屏最多显示的行 / 列（超出就出滚动条）
+pub const GRID_MAX_ROWS: usize = 10;
+pub const GRID_MAX_COLS: usize = 10;
+/// 滚动条占用的窄通道宽度（自绘滚动条画在这里）
+pub const GRID_BAR: f32 = 10.0;
 /// 面板标题行（齿轮/关闭那一行）占的高度
 pub const TITLE_H: f32 = 24.0;
 /// 分组标签条与磁块之间的固定留白（不随左右边距变化）
