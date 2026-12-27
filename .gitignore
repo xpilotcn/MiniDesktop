@@ -6,8 +6,10 @@
 /config.json
 config.json.bak-*
 
+# 开发辅助脚本与实测产物（仅本机）
+/tools/
+
 # 调试与实测产物
-/tools/qa/
 /icon-check.png
 /imported-tiles.png
 /qa.flag
