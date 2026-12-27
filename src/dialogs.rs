@@ -17,6 +17,69 @@ use crate::theme::{self, Palette, BTN_H, BTN_W, CTRL_H, LABEL_W, SMALL, TEXT};
 /// 弹窗里字段标签的列宽
 const FLABEL: f32 = LABEL_W;
 
+// ---------------- 弹窗尺寸与滚动条口径 ----------------
+// 磁块设置 / 全局设置共用同一宽度，滚动条位置、与元素和右边框的距离也统一：
+//   窗宽 DLG_W → 左内边距 12 → 内容区 → 5px 间隙 → 滚动条 10px → 5px → 右边框
+pub const DLG_W: f32 = 560.0;
+const PAD_L: i8 = 12;
+const PAD_R: i8 = 5;
+const BAR_W: f32 = 10.0;
+const BAR_GAP: f32 = 5.0;
+
+/// 内容区宽度（扣掉左右内边距、滚动条和它两边的间隙）
+fn body_w(w: f32) -> f32 {
+    w - PAD_L as f32 - PAD_R as f32 - BAR_W - BAR_GAP
+}
+
+/// 弹窗的中央面板：统一左右内边距（右侧只留 5px 给滚动条），底色跟主题走
+fn dlg_frame(dark: bool) -> egui::Frame {
+    egui::Frame::default()
+        .fill(theme::pal(dark).canvas)
+        .inner_margin(egui::Margin {
+            left: PAD_L,
+            right: PAD_R,
+            top: 8,
+            bottom: 8,
+        })
+}
+
+/// 统一滚动条口径：贴右边框 5px、不自带内外边距、始终可见（不浮动）、宽度按 BAR_W
+fn dlg_scroll_style(ui: &mut Ui) {
+    let s = &mut ui.spacing_mut().scroll;
+    s.bar_width = BAR_W;
+    s.bar_inner_margin = 0.0;
+    s.bar_outer_margin = 0.0;
+    // 浮动条只在滚动时才冒出来，会把位置算得忽左忽右；固定条才能保证"永远离边框 5px"
+    s.floating = false;
+}
+
+/// 弹窗的滚动内容区（三个窗口共用）：手柄颜色加深、内容宽度按 body_w 收口，
+/// 这样滚动条永远在"离内容 5px、离右边框 5px"的那条窄通道里。
+fn dlg_body(ui: &mut Ui, dark: bool, w: f32, body_h: f32, body: impl FnOnce(&mut Ui)) {
+    let p = theme::pal(dark);
+    let mut s = ui.style().as_ref().clone();
+    // 手柄：浅色主题给中灰、深色主题给浅灰，比输入框底色明显，滚起来才看得见在哪
+    s.visuals.widgets.inactive.bg_fill = if dark {
+        Color32::from_rgb(0x6B, 0x6B, 0x72)
+    } else {
+        Color32::from_rgb(0xC2, 0xC2, 0xBA)
+    };
+    s.visuals.widgets.hovered.bg_fill = p.text2;
+    s.visuals.widgets.active.bg_fill = p.accent;
+    ui.scope(|ui| {
+        ui.set_style(s);
+        egui::ScrollArea::vertical()
+            .max_height(body_h)
+            .show(ui, |ui| {
+                // 内容区恢复成正常配色（上面那套只给滚动条手柄用）
+                *ui.visuals_mut() = theme::visuals(dark);
+                ui.spacing_mut().item_spacing = egui::vec2(8.0, 9.0);
+                ui.set_width(body_w(w));
+                body(ui);
+            });
+    });
+}
+
 pub enum DlgResult {
     None,
     Save,
@@ -487,6 +550,10 @@ pub struct TileDraft {
     pub idx: usize,
     /// true = 这是一块还没落地的新磁块（取消时要从分组里删掉）
     pub is_new: bool,
+    /// 打开弹窗时所在的分组下标（取消要还原到这里）
+    pub origin: usize,
+    /// 分类下拉选中的分组下标（和 origin 不同就是"改归属"，保存时才动配置）
+    pub group: usize,
     /// 原始磁块，保存时以它为底，避免丢掉未在界面上出现的字段
     pub base: Tile,
     pub label: String,
@@ -503,7 +570,7 @@ pub struct TileDraft {
 }
 
 impl TileDraft {
-    pub fn new(idx: usize, t: &Tile, is_new: bool) -> Self {
+    pub fn new(idx: usize, t: &Tile, is_new: bool, group: usize) -> Self {
         let (kind, path, args, url, cmd) = match &t.action {
             Action::Program { path, args } => {
                 (0, path.clone(), args.clone(), String::new(), String::new())
@@ -515,6 +582,8 @@ impl TileDraft {
         TileDraft {
             idx,
             is_new,
+            origin: group,
+            group,
             base: t.clone(),
             label: t.label.clone(),
             bg: t.bg,
@@ -557,11 +626,12 @@ impl TileDraft {
     }
 }
 
-/// 磁块设置窗口；返回 Save 时由调用方保留改动，Cancel 时回滚
-pub fn tile_dialog(ctx: &Context, d: &mut TileDraft) -> DlgResult {
+/// 磁块设置窗口；返回 Save 时由调用方保留改动，Cancel 时回滚。
+/// `groups` 是所有分组的名字，用来在「分类」下拉里改磁块归属。
+pub fn tile_dialog(ctx: &Context, d: &mut TileDraft, groups: &[String]) -> DlgResult {
     let mut res = DlgResult::None;
     // 色板 4 行 × 撑满宽，窗口高度跟着加
-    let (w, h) = (500.0, 700.0);
+    let (w, h) = (DLG_W, 740.0);
     let pos = centered(ctx, w, h);
     ctx.show_viewport_immediate(
         crate::editor_viewport_id(),
@@ -578,16 +648,32 @@ pub fn tile_dialog(ctx: &Context, d: &mut TileDraft) -> DlgResult {
                 res = DlgResult::Cancel;
             }
             let dark = ui.visuals().dark_mode;
-            egui::CentralPanel::default().show(ui, |ui| {
+            egui::CentralPanel::default()
+                .frame(dlg_frame(dark))
+                .show(ui, |ui| {
                 *ui.visuals_mut() = theme::visuals(dark);
+                dlg_scroll_style(ui);
                 // 按钮固定在底部，内容区自己滚动：不滚动也能看到「保存/取消」
                 let body_h = (ui.available_height() - BTN_H - 16.0).max(160.0);
-                egui::ScrollArea::vertical()
-                    .max_height(body_h)
-                    .show(ui, |ui| {
-                    ui.spacing_mut().item_spacing = egui::vec2(8.0, 9.0);
-                    // 扣掉右侧滚动条的宽度：否则色板和输入框会伸到滚动条下面，看着没对齐
-                    ui.set_width(w - 46.0);
+                dlg_body(ui, dark, w, body_h, |ui| {
+
+                    // ---- 分类（所属分组）----
+                    ui.horizontal(|ui| {
+                        flabel(ui, "分类");
+                        let fw = rest_w(ui);
+                        let cur = groups
+                            .get(d.group)
+                            .cloned()
+                            .unwrap_or_else(|| "常用".to_string());
+                        egui::ComboBox::from_id_salt("md_group")
+                            .selected_text(cur)
+                            .width(fw)
+                            .show_ui(ui, |ui| {
+                                for (i, n) in groups.iter().enumerate() {
+                                    ui.selectable_value(&mut d.group, i, n);
+                                }
+                            });
+                    });
 
                     // ---- 名称 ----
                     ui.horizontal(|ui| {
@@ -795,15 +881,14 @@ pub fn group_dialog(ctx: &Context, d: &mut GroupDraft) -> DlgResult {
                 res = DlgResult::Cancel;
             }
             let dark = ui.visuals().dark_mode;
-            egui::CentralPanel::default().show(ui, |ui| {
+            egui::CentralPanel::default()
+                .frame(dlg_frame(dark))
+                .show(ui, |ui| {
                 *ui.visuals_mut() = theme::visuals(dark);
+                dlg_scroll_style(ui);
                 // 按钮固定底部，内容区滚动
                 let body_h = (ui.available_height() - BTN_H - 16.0).max(160.0);
-                egui::ScrollArea::vertical()
-                    .max_height(body_h)
-                    .show(ui, |ui| {
-                    ui.spacing_mut().item_spacing = egui::vec2(8.0, 9.0);
-                    ui.set_width(w - 46.0);
+                dlg_body(ui, dark, w, body_h, |ui| {
                     ui.horizontal(|ui| {
                         flabel(ui, "名称");
                         let fw = (rest_w(ui) - 46.0).max(120.0);
@@ -874,7 +959,7 @@ fn centered(ctx: &Context, w: f32, h: f32) -> [f32; 2] {
 /// 单栏纵向设置窗。改动全程实时写进 cfg（主界面即时联动），
 /// 点「保存并应用」保留，点「关闭」由调用方回滚到打开时的快照。
 pub fn settings(ctx: &Context, cfg: &mut Config, tx: &Sender<TrayCmd>) -> SettingsOut {
-    let (w, h) = (520.0, 840.0);
+    let (w, h) = (DLG_W, 840.0);
     let pos = centered(ctx, w, h);
     let mut out = SettingsOut::None;
     ctx.show_viewport_immediate(
@@ -892,15 +977,14 @@ pub fn settings(ctx: &Context, cfg: &mut Config, tx: &Sender<TrayCmd>) -> Settin
                 out = SettingsOut::Close;
             }
             let dark = ui.visuals().dark_mode;
-            egui::CentralPanel::default().show(ui, |ui| {
+            egui::CentralPanel::default()
+                .frame(dlg_frame(dark))
+                .show(ui, |ui| {
                 *ui.visuals_mut() = theme::visuals(dark);
+                dlg_scroll_style(ui);
                 // 底部按钮条固定，内容区自己滚动
                 let body_h = (ui.available_height() - BTN_H - 16.0).max(180.0);
-                egui::ScrollArea::vertical()
-                    .max_height(body_h)
-                    .show(ui, |ui| {
-                    ui.spacing_mut().item_spacing = egui::vec2(8.0, 9.0);
-                    ui.set_width(w - 46.0);
+                dlg_body(ui, dark, w, body_h, |ui| {
 
                     // ---- 外观 ----
                     section(ui, "外观");
