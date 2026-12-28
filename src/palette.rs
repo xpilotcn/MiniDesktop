@@ -1,10 +1,19 @@
 //! 四行 × 8 格的取色板：前 31 格是预设色，最后一格（第 32 格）是自定义（可设透明）。
-//! 色块 26px 见方，比早期的 20px 大一号，深色面板上也更好分辨。
+//! 色块固定 30px 见方：弹窗宽度反过来由它推算（见 `dialogs::DLG_W`），
+//! 色板整体缩进到"控件列"，左右与文本框、下拉框对齐。
 
 use egui::{Color32, Pos2, Rect, Sense, Stroke, StrokeKind, Ui, Vec2};
 
 /// 每行几个色块
 pub const COLS: usize = 8;
+
+/// 色块边长（px）
+pub const CELL: f32 = 30.0;
+
+/// 一行色块的总宽（含间隔），弹窗宽度按它 + 标签列算出
+pub const fn pal_w() -> f32 {
+    COLS as f32 * CELL + (COLS as f32 - 1.0) * SPACE
+}
 
 /// 磁块 / 文字常用的 31 个预设色（4 行 × 8 格里的前 31 格）
 pub const PRESETS: [[u8; 3]; 31] = [
@@ -36,6 +45,42 @@ pub const PRESETS: [[u8; 3]; 31] = [
     [46, 94, 78],    // 墨绿
     [33, 60, 110],   // 深蓝
     // 第四行：深色与柔和色
+    [30, 42, 74],    // 藏青
+    [122, 44, 52],   // 酒红
+    [106, 112, 58],  // 橄榄
+    [178, 223, 219], // 浅青
+    [255, 224, 178], // 米粉
+    [149, 117, 205], // 薰衣草
+    [0, 121, 107],   // 深青
+];
+
+/// 文字颜色专用色板：纯白放第一格（最常用），其余预设整体后移一位，
+/// 原来那格 [240,240,240] 的"白"撤掉，免得出现两个白。总数仍是 31 格保持 4 行 × 8。
+pub const TEXT_PRESETS: [[u8; 3]; 31] = [
+    [255, 255, 255], // 白（默认文字色，放第一格好点）
+    [244, 67, 54],   // 红
+    [255, 112, 67],  // 橙
+    [255, 160, 0],   // 琥珀
+    [255, 193, 7],   // 黄
+    [139, 195, 74],  // 草绿
+    [67, 160, 71],   // 绿
+    [38, 166, 154],  // 青
+    [0, 172, 193],   // 青蓝
+    [66, 165, 245],  // 蓝
+    [92, 107, 192],  // 靛
+    [171, 71, 188],  // 紫
+    [236, 64, 122],  // 粉
+    [216, 27, 96],   // 玫红
+    [141, 110, 99],  // 棕
+    [109, 76, 65],   // 深棕
+    [120, 144, 156], // 蓝灰
+    [84, 110, 122],  // 钢蓝
+    [69, 90, 100],   // 深灰
+    [38, 50, 56],    // 近黑
+    [176, 190, 197], // 浅灰
+    [158, 158, 158], // 中灰
+    [46, 94, 78],    // 墨绿
+    [33, 60, 110],   // 深蓝
     [30, 42, 74],    // 藏青
     [122, 44, 52],   // 酒红
     [106, 112, 58],  // 橄榄
@@ -84,7 +129,6 @@ pub const BG_PRESETS: [[u8; 3]; 31] = [
     [34, 30, 26],    // 炭褐
 ];
 
-const CELL: f32 = 26.0;
 const SPACE: f32 = 6.0;
 
 pub fn to_c32(c: [u8; 4]) -> Color32 {
@@ -131,15 +175,13 @@ pub fn color_rgba_with(
     let total = presets.len() + 1;
     let rows = total.div_ceil(COLS);
 
-    // 色块按"弹窗可用宽度"均分：一行 8 格正好撑满，不同宽度的弹窗里都不会右边参差
-    let cols = COLS as f32;
-    let avail = ui.available_width();
-    // 不封顶（只保底 22、最多 60）：一行 8 格正好等于内容宽度，右端与输入框、滚动条对齐
-    let cell = ((avail - (cols - 1.0) * SPACE) / cols).clamp(22.0, 60.0);
-    let total_w = cols * cell + (cols - 1.0) * SPACE;
+    // 色块固定 CELL(30)，宽高都由它决定；整体缩进一个标签列的宽度，
+    // 这种"控件列对齐"让色板左右边缘正好和上面的文本框/下拉框重合
+    let cell = CELL;
+    let indent = crate::theme::LABEL_W + ui.spacing().item_spacing.x;
     let total_h = rows as f32 * cell + (rows as f32 - 1.0) * SPACE;
-    let (row_rect, _) = ui.allocate_exact_size(Vec2::new(total_w, total_h), Sense::hover());
-    let base = row_rect.min;
+    let (row_rect, _) = ui.allocate_exact_size(Vec2::new(indent + pal_w(), total_h), Sense::hover());
+    let base = Pos2::new(row_rect.min.x + indent, row_rect.min.y);
 
     for i in 0..total {
         let r = i / COLS;

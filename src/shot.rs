@@ -75,14 +75,34 @@ pub struct Shot {
     cur: Option<Pos2>,
     pub text_edit: Option<(Pos2, String)>,
     pub hover_win: Option<Rect>,
-    src: std::sync::Arc<Vec<u8>>,
+    src: std::sync::Arc<egui::ColorImage>,
+}
+
+/// 把抓屏拿到的 RGBA 字节串原地当成 Color32 序列（Color32 就是 4 字节 [r,g,b,a]、对齐 1），
+/// 这样全屏截图只占一份缓冲，不再额外复制一份 ColorImage。
+fn into_pixels(rgba: Vec<u8>) -> Box<[egui::Color32]> {
+    debug_assert_eq!(std::mem::size_of::<egui::Color32>(), 4);
+    debug_assert_eq!(std::mem::align_of::<egui::Color32>(), 1);
+    let bytes: Box<[u8]> = rgba.into_boxed_slice();
+    let n = bytes.len() / 4;
+    if bytes.len() % 4 != 0 {
+        return Vec::new().into_boxed_slice();
+    }
+    let ptr = Box::into_raw(bytes) as *mut egui::Color32;
+    // SAFETY: 长度按 4 字节对齐换算，Box<[u8]> 的分配布局(length*1) 与 Box<[Color32]>(length*4)
+    //         完全等价，drop 时按同一块内存、同一大小释放。
+    unsafe { Box::from_raw(std::ptr::slice_from_raw_parts_mut(ptr, n)) }
 }
 
 impl Shot {
     pub fn new(ctx: &egui::Context, cap: platform::Capture, scale: f32, mode: Mode) -> Self {
         let img_size = [cap.w, cap.h];
-        let color = egui::ColorImage::from_rgba_unmultiplied(img_size, &cap.rgba);
-        let tex = ctx.load_texture("md_shot", color, egui::TextureOptions::LINEAR);
+        // 全屏截图只留一份缓冲：把抓屏字节串原地转成 Color32 序列（同一块内存），
+        // 纹理上传与取色采样共用它，不再额外复制一份 ColorImage。
+        let pixels = Vec::from(into_pixels(cap.rgba));
+        let color = egui::ColorImage::new(img_size, pixels);
+        let src = std::sync::Arc::new(color);
+        let tex = ctx.load_texture("md_shot", src.clone(), egui::TextureOptions::LINEAR);
         let screen = Rect::from_min_size(
             Pos2::ZERO,
             Vec2::new(cap.w as f32 / scale, cap.h as f32 / scale),
@@ -103,7 +123,7 @@ impl Shot {
             cur: None,
             text_edit: None,
             hover_win: None,
-            src: std::sync::Arc::new(cap.rgba),
+            src,
         }
     }
 
@@ -116,8 +136,8 @@ impl Shot {
 
     fn sample(&self, p: Pos2) -> Color32 {
         let (x, y) = self.to_px(p);
-        let i = (y * self.img_size[0] + x) * 4;
-        Color32::from_rgb(self.src[i], self.src[i + 1], self.src[i + 2])
+        let c = self.src.pixels()[y * self.img_size[0] + x];
+        Color32::from_rgb(c.r(), c.g(), c.b())
     }
 
     pub fn ui(&mut self, ui: &mut Ui) -> ShotAction {
@@ -471,7 +491,7 @@ impl Shot {
                         if ui.button("复制").clicked() {
                             out = ShotAction::Copy(sel.unwrap_or(full));
                         }
-                        if ui.button("保存").clicked() {
+                        if ui.button("保存…").clicked() {
                             out = ShotAction::Save(sel.unwrap_or(full));
                         }
                         if ui.button("取消").clicked() {
@@ -492,7 +512,7 @@ impl Shot {
                     Mode::Window => "移动鼠标选择窗口，点击确定（Esc 取消）",
                     _ => "拖拽框选截图区域（Esc 取消）",
                 },
-                Phase::Annotate => "工具栏添加标注；回车复制，Ctrl+S 保存（Esc 取消）",
+                Phase::Annotate => "工具栏添加标注；回车复制，Ctrl+S 另存为（Esc 取消）",
             },
             FontId::proportional(13.0),
             Color32::from_rgb(230, 230, 230),

@@ -13,6 +13,10 @@ use windows_sys::Win32::Graphics::Gdi::{InvalidateRect,
     CAPTUREBLT, DIB_RGB_COLORS, HBITMAP, LOGPIXELSX, MONITORINFO, MONITOR_DEFAULTTONEAREST, SRCCOPY,
 };
 use windows_sys::Win32::Graphics::Gdi::GetDeviceCaps;
+use windows_sys::Win32::UI::Controls::Dialogs::{
+    GetSaveFileNameW, OFN_EXPLORER, OFN_HIDEREADONLY, OFN_NOCHANGEDIR, OFN_OVERWRITEPROMPT,
+    OFN_PATHMUSTEXIST, OPENFILENAMEW,
+};
 use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows_sys::Win32::System::Threading::{CreateMutexW, GetCurrentProcessId};
 use windows_sys::Win32::System::Registry::{
@@ -41,7 +45,7 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{
     ICONINFO, IDC_ARROW, MF_SEPARATOR, MF_STRING, MSG, SM_CXVIRTUALSCREEN,
     SM_CYVIRTUALSCREEN, SM_XVIRTUALSCREEN, SM_YVIRTUALSCREEN, SWP_FRAMECHANGED, SWP_NOACTIVATE,
     SWP_NOMOVE, SWP_NOSIZE,
-    SWP_NOZORDER, SW_HIDE, SW_RESTORE, SW_SHOW, SW_SHOWNOACTIVATE, TPM_BOTTOMALIGN, TPM_LEFTALIGN, TPM_RETURNCMD, TPM_RIGHTBUTTON, WM_APP,
+    SWP_NOZORDER, SW_HIDE, SW_RESTORE, SW_SHOWNOACTIVATE, TPM_BOTTOMALIGN, TPM_LEFTALIGN, TPM_RETURNCMD, TPM_RIGHTBUTTON, WM_APP,
     WM_DESTROY, WM_HOTKEY, WM_LBUTTONUP, WM_RBUTTONUP, WNDCLASSW, WS_EX_APPWINDOW, WS_EX_TOOLWINDOW, WS_POPUP,
 };
 
@@ -70,6 +74,52 @@ pub enum TrayCmd {
 static EV_TX: OnceLock<Sender<AppEvent>> = OnceLock::new();
 static HWND_MAIN: OnceLock<usize> = OnceLock::new();
 static MENU_TEXT: Mutex<Option<(String, String)>> = Mutex::new(None);
+/// egui 上下文：后台（失焦 / 藏在托盘）时收到热键必须主动叫一帧，否则事件一直压着没人处理
+static EGUI_CTX: OnceLock<egui::Context> = OnceLock::new();
+/// 截图前主面板"藏在托盘"时的原位置：为了出帧把它临时挪到屏幕外，截完再按这个位置收回去
+static PRE_SHOT_POS: Mutex<Option<(i32, i32)>> = Mutex::new(None);
+
+pub fn set_ctx(ctx: egui::Context) {
+    let _ = EGUI_CTX.set(ctx);
+}
+
+/// 叫醒 eframe 出一帧（可从托盘线程调用）
+pub fn wake_ui() {
+    if let Some(c) = EGUI_CTX.get() {
+        c.request_repaint();
+    }
+}
+
+/// 取走截图前记下的面板原位（只有"面板藏在托盘"这一路才会有）
+pub fn take_pre_shot_pos() -> Option<(i32, i32)> {
+    PRE_SHOT_POS.lock().ok().and_then(|mut g| g.take())
+}
+
+/// 请求截图（全局热键 / 托盘菜单 / 自检都走这里）：
+/// 面板藏在托盘时 egui 不再出帧，就地无法抓屏 —— 先把它挪到屏幕外、用不激活的方式显示，
+/// 让它恢复出帧；再发事件并叫醒，update 里走 Hiding → 抓屏 → 出叠加层。
+pub fn request_shot() {
+    if let Some(h) = main_hwnd() {
+        // 判"要不要先把它显示出来"只看两个事实：意图（MAIN_VISIBLE）和 Win32 真实可见性。
+        // 抓手条/面板还露着时会走下面正常流程；收进托盘或被系统藏起来时才需要先恢复出帧。
+        let really_hidden = unsafe { IsWindowVisible(h) == 0 };
+        if !main_visible() || really_hidden {
+            let (x, y, _, _) = window_rect(h);
+            if let Ok(mut g) = PRE_SHOT_POS.lock() {
+                *g = Some((x, y));
+            }
+            unsafe {
+                move_window(h, -20000, -20000);
+                MAIN_VISIBLE.store(true, Ordering::SeqCst);
+                ShowWindow(h, SW_SHOWNOACTIVATE);
+                InvalidateRect(h, std::ptr::null(), 1);
+            }
+            plog("request_shot: 面板在托盘 -> 挪到屏幕外显示以便出帧");
+        }
+    }
+    send(AppEvent::Screenshot);
+    wake_ui();
+}
 
 fn send(ev: AppEvent) {
     if let Some(tx) = EV_TX.get() {
@@ -222,7 +272,21 @@ pub fn set_main_visible(v: bool) {
     unsafe {
         // 显示时用 SW_RESTORE：被任务栏最小化过 / 被 Hide 过的窗口，SW_SHOW 不会把它还原，
         // 表现就是"点了托盘、按了热键，程序还是不出来"。
-        ShowWindow(h, if v { SW_RESTORE } else { SW_HIDE });
+        // 但窗口本来就可见时不能再 SW_RESTORE：它会把窗口还原到创建时的落位（0,0），
+        // 表现就是点一下托盘图标，面板瞬移回左上角（或开机位置）并被误判成贴边吸附。
+        if v {
+            // 只有"被最小化"才需要 SW_RESTORE（SW_SHOW 唤不回最小化窗口）。
+            // 单纯被 SW_HIDE 隐藏的窗口用 SW_SHOWNOACTIVATE：它就停在原位置，
+            // 不会像 SW_RESTORE 那样把窗口还原到创建时的落位 (0,0)，
+            // 也就不会出现"点一下托盘图标，面板瞬移回左上角/开机位置"。
+            if IsIconic(h) != 0 {
+                ShowWindow(h, SW_RESTORE);
+            } else if IsWindowVisible(h) == 0 {
+                ShowWindow(h, SW_SHOWNOACTIVATE);
+            }
+        } else {
+            ShowWindow(h, SW_HIDE);
+        }
         if v {
             // 每次重新露面都补一遍"别进任务栏"，防止窗口还原时被系统重新登记；
             // 样式本来就对时不清洗（不清洗=不闪），异常情况交给每帧 sync_taskbar_style 兜住。
@@ -346,10 +410,11 @@ unsafe extern "system" fn wndproc(hwnd: Handle, msg: u32, wp: WPARAM, lp: LPARAM
                     plog("wndproc HK_TOGGLE");
                     toggle_main_visible();
                     send(AppEvent::Toggle);
+                    wake_ui();
                 }
                 HK_SHOT => {
                     plog("wndproc HK_SHOT");
-                    send(AppEvent::Screenshot);
+                    request_shot();
                 }
                 _ => {}
             }
@@ -413,16 +478,18 @@ unsafe fn show_menu(hwnd: Handle) {
         ID_SHOW => {
             set_main_visible(true);
             send(AppEvent::Show);
+            wake_ui();
         }
         ID_HIDE => {
             set_main_visible(false);
             send(AppEvent::Hide);
         }
-        ID_SHOT => send(AppEvent::Screenshot),
+        ID_SHOT => request_shot(),
         ID_SETTINGS => {
             set_main_visible(true);
             send(AppEvent::Show);
             send(AppEvent::Settings);
+            wake_ui();
         }
         ID_QUIT => send(AppEvent::Quit),
         _ => {}
@@ -694,6 +761,47 @@ pub fn set_window_round_corners(h: Handle, round: bool) {
             &pref as *const i32 as *const core::ffi::c_void,
             std::mem::size_of::<i32>() as u32,
         );
+    }
+}
+
+/// 弹出系统「另存为」对话框，返回用户选定的完整路径（取消返回 None）。
+/// 会阻塞当前线程直到用户关掉对话框；调用方要先把界面上的临时状态收干净。
+pub fn save_file_dialog(owner: Handle, dir: &str, name: &str) -> Option<String> {
+    unsafe {
+        let mut buf = vec![0u16; 1024];
+        let full = if dir.trim().is_empty() {
+            name.to_string()
+        } else {
+            format!("{}{}{}", dir.trim_end_matches(['\\', '/']), '\\', name)
+        };
+        for (i, c) in full.encode_utf16().take(buf.len() - 1).enumerate() {
+            buf[i] = c;
+        }
+        // 过滤器字符串：double-NUL 结尾，每段都是 NUL 分隔
+        let filter: Vec<u16> = "PNG 图片\u{0}*.png\u{0}JPEG 图片\u{0}*.jpg;*.jpeg\u{0}所有文件\u{0}*.*\u{0}\u{0}"
+            .encode_utf16()
+            .collect();
+        let title = wide("图片另存为");
+        let defext = wide("png");
+        let mut ofn: OPENFILENAMEW = std::mem::zeroed();
+        ofn.lStructSize = std::mem::size_of::<OPENFILENAMEW>() as u32;
+        ofn.hwndOwner = owner;
+        ofn.lpstrFilter = filter.as_ptr();
+        ofn.nFilterIndex = 1;
+        ofn.lpstrFile = buf.as_mut_ptr();
+        ofn.nMaxFile = buf.len() as u32;
+        ofn.lpstrTitle = title.as_ptr();
+        ofn.lpstrDefExt = defext.as_ptr();
+        ofn.Flags = OFN_EXPLORER
+            | OFN_OVERWRITEPROMPT
+            | OFN_PATHMUSTEXIST
+            | OFN_NOCHANGEDIR
+            | OFN_HIDEREADONLY;
+        if GetSaveFileNameW(&mut ofn) == 0 {
+            return None;
+        }
+        let n = buf.iter().position(|&c| c == 0).unwrap_or(0);
+        Some(String::from_utf16_lossy(&buf[..n]))
     }
 }
 

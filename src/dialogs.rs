@@ -12,24 +12,33 @@ use crate::config::{
 };
 use crate::palette;
 use crate::platform::{self, TrayCmd};
-use crate::theme::{self, Palette, BTN_H, BTN_W, CTRL_H, LABEL_W, SMALL, TEXT};
+use crate::theme::{self, BTN_H, BTN_W, CTRL_H, LABEL_W, SMALL, TEXT};
 
 /// 弹窗里字段标签的列宽
 const FLABEL: f32 = LABEL_W;
 
 // ---------------- 弹窗尺寸与滚动条口径 ----------------
-// 磁块设置 / 全局设置共用同一宽度，滚动条位置、与元素和右边框的距离也统一：
-//   窗宽 DLG_W → 左内边距 12 → 内容区 → 5px 间隙 → 滚动条 10px → 5px → 右边框
-pub const DLG_W: f32 = 560.0;
+// 三个设置窗共用同一套口径，宽度从"小色块尺寸"反推：
+//   控件列宽 = 8 个 30px 色块 + 7 个 6px 间隔 = 282（palette::pal_w）
+//   内容区 = 标签列 96 + 间距 8 + 控件列 282 = 386
+//   窗宽   = 左内边距 12 + 内容区 + 5px 间隙 + 滚动条 10px + 5px = 418
+// 这样色板、文本框、下拉框左右边缘互相重合，滚动条仍贴右边框 5px、离内容 5px。
 const PAD_L: i8 = 12;
 const PAD_R: i8 = 5;
 const BAR_W: f32 = 10.0;
 const BAR_GAP: f32 = 5.0;
+/// 控件列宽（与色板一行同宽）
+const FIELD_W: f32 = crate::palette::pal_w();
+/// 内容区宽度 = 标签列 + 间距 + 控件列 + 右侧 8px 余量
+/// （滚动条会往内容区里压一点，留出余量色板最右一格才不会被盖住）
+const BODY_W: f32 = theme::LABEL_W + 8.0 + FIELD_W + 8.0;
+pub const DLG_W: f32 = BODY_W + PAD_L as f32 + PAD_R as f32 + BAR_W + BAR_GAP;
 
-/// 内容区宽度（扣掉左右内边距、滚动条和它两边的间隙）
-fn body_w(w: f32) -> f32 {
-    w - PAD_L as f32 - PAD_R as f32 - BAR_W - BAR_GAP
+/// 内容区宽度（宽度参数保留，实际由色块尺寸决定）
+fn body_w(_w: f32) -> f32 {
+    BODY_W
 }
+
 
 /// 弹窗的中央面板：统一左右内边距（右侧只留 5px 给滚动条），底色跟主题走
 fn dlg_frame(dark: bool) -> egui::Frame {
@@ -104,11 +113,11 @@ pub fn flabel(ui: &mut Ui, text: &str) {
     );
 }
 
-/// 一个字段行能留给控件的宽度（扣掉标签列与间距，保证不会长短不一）
+/// 一个字段行能留给控件的宽度：以控件列宽为准（弹窗宽度已按色块算死），
+/// 不跟随被撑宽的内容区，免得某一行把后面的行越推越宽
 fn rest_w(ui: &Ui) -> f32 {
-    // 约定：在 flabel() 之后调用 —— 此时 available_width 已经把标签列和间距扣掉了，
-    // 再减 FLABEL 就会二次扣除，控件右端会短一截（和色板对不齐）。
-    (ui.available_width() - 2.0).max(90.0)
+    let _ = ui;
+    (FIELD_W - 2.0).max(90.0)
 }
 
 /// 统一的步进控件：标签 + 减号 + 可编辑数字框 + 加号 + 单位。返回是否有改动。
@@ -121,20 +130,33 @@ pub fn stepper(
     step: f32,
     unit: &str,
 ) -> bool {
+    stepper_r(ui, label, v, min, max, step, unit, 0.0)
+}
+
+/// 同上，但给行尾预留 reserve 宽度（右边还要放预览块之类的东西）
+pub fn stepper_r(
+    ui: &mut Ui,
+    label: &str,
+    v: &mut f32,
+    min: f32,
+    max: f32,
+    step: f32,
+    unit: &str,
+    reserve: f32,
+) -> bool {
     let mut changed = false;
     let p = theme::pal_of(ui);
     let bsz = egui::vec2(32.0, CTRL_H);
     let unit_w = if unit.is_empty() { 0.0 } else { 30.0 };
-    // 所有步进行用同一个固定宽度，左右对齐、长短一致（撑满留给文本框/下拉框，步进框固定更整齐）
-    let row_num_w = 200.0;
     ui.horizontal(|ui| {
         flabel(ui, label);
+        // 数字框吃掉控件列剩下来的宽度：弹窗变窄后也不会把"+/单位"挤出边界
+        let num_w = (rest_w(ui) - bsz.x * 2.0 - unit_w - 24.0 - reserve).max(60.0);
         let minus = egui::Button::new(RichText::new("−").size(TEXT + 3.0)).min_size(bsz);
         if ui.add(minus).clicked() {
             *v = (*v - step).clamp(min, max);
             changed = true;
         }
-        let num_w = row_num_w;
         let dv = egui::DragValue::new(v)
             .range(min..=max)
             .speed(0.0)
@@ -631,7 +653,7 @@ impl TileDraft {
 pub fn tile_dialog(ctx: &Context, d: &mut TileDraft, groups: &[String]) -> DlgResult {
     let mut res = DlgResult::None;
     // 色板 4 行 × 撑满宽，窗口高度跟着加
-    let (w, h) = (DLG_W, 740.0);
+    let (w, h) = (DLG_W, 600.0);
     let pos = centered(ctx, w, h);
     ctx.show_viewport_immediate(
         crate::editor_viewport_id(),
@@ -784,7 +806,13 @@ pub fn tile_dialog(ctx: &Context, d: &mut TileDraft, groups: &[String]) -> DlgRe
                     sub_label(ui, "磁块颜色");
                     palette::color_rgba(ui, "tile_bg", &mut d.bg);
                     sub_label(ui, "文字颜色");
-                    palette::color_rgba(ui, "tile_fg", &mut d.fg);
+                    // 文字颜色单独一套色板：纯白在第一格，其余色整体后移
+                    palette::color_rgba_with(
+                        ui,
+                        "tile_fg",
+                        &mut d.fg,
+                        &palette::TEXT_PRESETS,
+                    );
                     hint(ui, "字号、字体、粗体统一在「设置 → 字体」里调整");
 
                     // ---- 备注 ----
@@ -864,7 +892,7 @@ impl GroupDraft {
 pub fn group_dialog(ctx: &Context, d: &mut GroupDraft) -> DlgResult {
     let mut res = DlgResult::None;
     // 两个色板都撑满宽、4 行，窗口加高
-    let (w, h) = (440.0, 600.0);
+    let (w, h) = (DLG_W, 500.0);
     let pos = centered(ctx, w, h);
     ctx.show_viewport_immediate(
         crate::rename_viewport_id(),
@@ -923,9 +951,6 @@ pub fn group_dialog(ctx: &Context, d: &mut GroupDraft) -> DlgResult {
 
                     ui.add_space(4.0);
                     hint(ui, "字号与字体在「设置 → 分组标签」里统一调整");
-
-                    ui.add_space(8.0);
-                    hint(ui, "字号与字体在「设置 → 分组标签」里统一调整");
                 });
                 ui.add_space(6.0);
                 let (s, c) = buttons_row(ui);
@@ -959,7 +984,7 @@ fn centered(ctx: &Context, w: f32, h: f32) -> [f32; 2] {
 /// 单栏纵向设置窗。改动全程实时写进 cfg（主界面即时联动），
 /// 点「保存并应用」保留，点「关闭」由调用方回滚到打开时的快照。
 pub fn settings(ctx: &Context, cfg: &mut Config, tx: &Sender<TrayCmd>) -> SettingsOut {
-    let (w, h) = (DLG_W, 840.0);
+    let (w, h) = (DLG_W, 720.0);
     let pos = centered(ctx, w, h);
     let mut out = SettingsOut::None;
     ctx.show_viewport_immediate(
@@ -1043,10 +1068,19 @@ pub fn settings(ctx: &Context, cfg: &mut Config, tx: &Sender<TrayCmd>) -> Settin
                         stepper(ui, "磁块高", &mut cfg.tile_h, 36.0, 220.0, 2.0, "px");
                     }
                     ui.horizontal(|ui| {
-                        // 圆角：步进 + 实时预览块
-                        let _ = stepper(ui, "圆角", &mut cfg.tile_radius, 0.0, 60.0, 1.0, "px");
+                        // 圆角：步进 + 实时预览块（窄窗里预览块缩到 44×32，宽度从步进行预留）
+                        let _ = stepper_r(
+                            ui,
+                            "圆角",
+                            &mut cfg.tile_radius,
+                            0.0,
+                            60.0,
+                            1.0,
+                            "px",
+                            52.0,
+                        );
                         let (pr, _) =
-                            ui.allocate_exact_size(egui::vec2(76.0, 32.0), egui::Sense::hover());
+                            ui.allocate_exact_size(egui::vec2(44.0, 32.0), egui::Sense::hover());
                         let rad = cfg
                             .tile_radius
                             .clamp(0.0, pr.height().min(pr.width()) * 0.5);

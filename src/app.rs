@@ -48,6 +48,36 @@ fn log_flag() -> bool {
 
 /// 验收用开关 2：exe 同目录存在 `drag-preview.flag` 时，把"正拖着一个磁块/分组标签"的
 /// 样子直接画出来（指针位置按面板中部固定点算），方便 PiP 截图确认拖动时的浮起与幽灵块。
+/// 截图自检开关：exe 同目录 shot-stress.flag 内容写次数（如 3）= 连抓 N 次并丢弃；
+/// 写 show = 抓一次并停在截图覆盖层上（用于截图核对界面）
+enum ShotStress {
+    Times(u32),
+    Show,
+}
+
+/// 截图热键自检开关：exe 同目录放 shot-tray.flag（内容随意）即触发
+fn tray_shot_flag() -> bool {
+    std::env::current_exe()
+        .ok()
+        .and_then(|p| p.parent().map(|d| d.join("shot-tray.flag")))
+        .map(|p| p.exists())
+        .unwrap_or(false)
+}
+
+fn shot_stress() -> Option<ShotStress> {
+    let s = std::env::var_os("MINIDESKTOP_SHOT_STRESS")
+        .map(|v| v.to_string_lossy().to_string())
+        .or_else(|| {
+            let p = std::env::current_exe().ok()?.parent()?.join("shot-stress.flag");
+            std::fs::read_to_string(p).ok().map(|s| s.trim().to_string())
+        })?;
+    if s.eq_ignore_ascii_case("show") {
+        Some(ShotStress::Show)
+    } else {
+        s.parse::<u32>().ok().map(ShotStress::Times)
+    }
+}
+
 fn drag_preview() -> bool {
     static V: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
     *V.get_or_init(|| {
@@ -133,6 +163,8 @@ pub struct App {
     strip_pills: Vec<(usize, Rect)>,
     /// 正被拖着的磁块压住的标签（重叠最多且够明显的那条），松手就归到这个分组
     strip_drop: Option<usize>,
+    /// 截图稳定性自检只跑一次
+    shot_stress_done: bool,
     /// 上一帧选中的分组（只在切换分组时把标签条自动滚到它那里）
     strip_active: usize,
     /// 位置变了之后延后落盘的时刻
@@ -168,6 +200,11 @@ pub struct App {
     msg: Option<(String, f64)>,
     /// 已经应用到 egui 的主题（深色 true / 浅色 false），用于每帧比对设置里的改动
     applied_dark: bool,
+    /// 本次截图是不是从"面板藏在托盘"的背景下发起的（截完要收回托盘）
+    shot_from_tray: bool,
+    /// 截图热键自检：收进托盘的时刻、是否已做（shot-tray.flag）
+    tray_shot_at: f64,
+    tray_shot_done: bool,
 }
 
 impl App {
@@ -180,6 +217,9 @@ impl App {
         // 主题：深浅两套配色 + 控件尺寸统一从这里下发（弹窗、菜单、输入框都跟着走）
         crate::theme::apply(&cc.egui_ctx, cfg.theme.is_dark());
         let applied_dark = cfg.theme.is_dark();
+        // 把 egui 上下文交给平台层：托盘线程收到全局热键 / 托盘菜单事件时要主动叫一帧，
+        // 否则后台（失焦或被隐藏在托盘）的窗口不出帧，事件就一直压着不处理
+        crate::platform::set_ctx(cc.egui_ctx.clone());
         let keys = needed_fonts(&cfg);
         let (defs, _loaded) = build_fonts(&keys);
         cc.egui_ctx.set_fonts(defs);
@@ -209,6 +249,7 @@ impl App {
             strip_start: 0,
             strip_pills: Vec::new(),
             strip_drop: None,
+            shot_stress_done: false,
             strip_active: usize::MAX,
             pos_save_at: None,
             drag_tile: None,
@@ -232,6 +273,9 @@ impl App {
             boot_at: 0.0,
             msg: None,
             applied_dark,
+            shot_from_tray: false,
+            tray_shot_at: 0.0,
+            tray_shot_done: false,
         }
     }
 
@@ -285,6 +329,21 @@ impl App {
     }
 
     fn set_visible(&mut self, ctx: &egui::Context, v: bool) {
+        // 位置从哪来 —— 这里踩过两个坑，顺序是踩完才定下来的：
+        // ① 隐藏→显示这一趟，Win32 可能把窗口挪到 (0,0)（SW_RESTORE 的还原落位），
+        //    所以必须在 ShowWindow **之前**把位置摆好，显示后读到的矩形不可信；
+        // ② hide_rect 只在"从面板隐藏的时候"记一次，用户把它拖到别处后它就是旧值，
+        //    所以它只能排第二位，第一位是"显示前读到的真实矩形"（隐藏状态下 GetWindowRect
+        //    照样返回原位），第三位才是配置里的实时位置 cfg.pos（sync_pos_tick 每帧对齐）。
+        let mut pre: Option<(i32, i32)> = None;
+        if v {
+            if let Some(h) = self.hwnd {
+                let (wl, wt, ww, wh) = platform::window_rect(h);
+                if ww > 8 && wh > 8 && (wl, wt) != (0, 0) {
+                    pre = Some((wl, wt));
+                }
+            }
+        }
         // 隐藏前记下真实矩形：Win32 隐藏再显示后 eframe 会把窗口落回 0,0
         if !v && self.visible {
             if let Some(h) = self.hwnd {
@@ -292,6 +351,32 @@ impl App {
                 if ww > 8 && wh > 8 {
                     self.hide_rect = Some((wl, wt));
                 }
+            }
+        }
+        // 显示前先把窗口摆到该在的位置（此时还没 ShowWindow，挪一个隐藏窗口无副作用）
+        if v && !self.retracted {
+            if let Some(h) = self.hwnd {
+                let ppp = ctx.pixels_per_point();
+                let (pw, ph) = self.cfg.panel_size();
+                let (wp, hp) = ((pw * ppp).round() as i32, (ph * ppp).round() as i32);
+                let (ax, ay, bx, by) = platform::work_area(0, 0);
+                let src = pre
+                    .or_else(|| {
+                        // hide_rect 用完就作废：留着它，下次拖动后再点托盘会把它拽回旧位置
+                        let r = self.hide_rect.take();
+                        r
+                    })
+                    .or(self.cfg.pos)
+                    .unwrap_or((bx - wp - 40, ay + 60));
+                let x = src.0.clamp(ax, (bx - wp).max(ax));
+                let y = src.1.clamp(ay, (by - hp).max(ay));
+                self.dlog(&format!(
+                    "show: pre={pre:?} cfg.pos={:?} -> set {},{} {}x{}",
+                    self.cfg.pos, x, y, wp, hp
+                ));
+                platform::set_rect(h, x, y, wp, hp);
+                self.pin_pos = Some((x, y));
+                self.pin_until = self.now(ctx) + 0.6;
             }
         }
         self.visible = v;
@@ -302,23 +387,6 @@ impl App {
             if self.retracted {
                 // 收成细条时被隐藏，唤回就直接展开
                 self.expand(ctx);
-            } else if let Some(h) = self.hwnd {
-                // 尺寸/位置都强制还原：避免以细条或 (0,0) 的状态出现，看起来像"打不开"
-                let ppp = ctx.pixels_per_point();
-                let (pw, ph) = self.cfg.panel_size();
-                let (wp, hp) = ((pw * ppp).round() as i32, (ph * ppp).round() as i32);
-                let (ax, ay, bx, by) = platform::work_area(0, 0);
-                let (wl, wt, ww, wh) = platform::window_rect(h);
-                let src = self
-                    .hide_rect
-                    .or_else(|| if ww > 8 && wh > 8 { Some((wl, wt)) } else { None })
-                    .or(self.cfg.pos)
-                    .unwrap_or((bx - wp - 40, ay + 60));
-                let x = src.0.clamp(ax, (bx - wp).max(ax));
-                let y = src.1.clamp(ay, (by - hp).max(ay));
-                platform::set_rect(h, x, y, wp, hp);
-                self.pin_pos = Some((x, y));
-                self.pin_until = self.now(ctx) + 0.6;
             }
             if let Some(h) = self.hwnd {
                 platform::bring_topmost(h);
@@ -345,7 +413,12 @@ impl App {
                 }
                 AppEvent::Screenshot => {
                     if self.stage == Stage::Idle {
-                        if let Some(h) = self.hwnd {
+                        // 面板原先藏在托盘：平台侧已把它挪到屏幕外显示（为了出帧），
+                        // 位置用平台记下的原位还原，截完再收回托盘
+                        if let Some((x, y)) = platform::take_pre_shot_pos() {
+                            self.panel_rect = Some(Box4 { x, y, w: 0, h: 0 });
+                            self.shot_from_tray = true;
+                        } else if let Some(h) = self.hwnd {
                             let (x, y, w, hh) = platform::window_rect(h);
                             self.panel_rect = Some(Box4 { x, y, w, h: hh });
                             platform::move_window(h, -20000, -20000);
@@ -361,6 +434,18 @@ impl App {
                     ctx.send_viewport_cmd(egui::ViewportCommand::Close);
                 }
             }
+        }
+    }
+
+    /// 结束截图会话：退出叠加层；若这次是从托盘状态下发起的，把面板重新收回托盘
+    fn end_shot(&mut self) {
+        self.stage = Stage::Idle;
+        self.shot = None;
+        if self.shot_from_tray {
+            self.shot_from_tray = false;
+            self.visible = false;
+            platform::set_main_visible(false);
+            self.dlog("shot done: 面板收回到托盘");
         }
     }
 
@@ -414,6 +499,61 @@ impl App {
         if let Some(buf) = image::ImageBuffer::<image::Rgba<u8>, Vec<u8>>::from_raw(w as u32, h as u32, rgba) {
             let _ = buf.save(&path);
         }
+    }
+
+    /// 把图片写到用户选的路径：按扩展名挑编码（jpg/bmp/webp/png，其余按 png）
+    fn save_png_to(&self, img: &egui::ColorImage, path: &str) -> bool {
+        let (w, h) = (img.size()[0], img.size()[1]);
+        let lower = path.to_ascii_lowercase();
+        let is_jpg = lower.ends_with(".jpg") || lower.ends_with(".jpeg");
+        if is_jpg {
+            // JPEG 不支持 alpha：先拼 RGB
+            let mut rgb = Vec::with_capacity(w * h * 3);
+            for c in img.pixels() {
+                rgb.extend_from_slice(&[c.r(), c.g(), c.b()]);
+            }
+            let Some(buf) = image::ImageBuffer::<image::Rgb<u8>, Vec<u8>>::from_raw(
+                w as u32,
+                h as u32,
+                rgb,
+            ) else {
+                return false;
+            };
+            return image::save_buffer_with_format(
+                path,
+                &buf,
+                w as u32,
+                h as u32,
+                image::ColorType::Rgb8,
+                image::ImageFormat::Jpeg,
+            )
+            .is_ok();
+        }
+        let mut rgba = Vec::with_capacity(w * h * 4);
+        for c in img.pixels() {
+            rgba.extend_from_slice(&[c.r(), c.g(), c.b(), 255]);
+        }
+        let Some(buf) =
+            image::ImageBuffer::<image::Rgba<u8>, Vec<u8>>::from_raw(w as u32, h as u32, rgba)
+        else {
+            return false;
+        };
+        let fmt = if lower.ends_with(".bmp") {
+            image::ImageFormat::Bmp
+        } else if lower.ends_with(".webp") {
+            image::ImageFormat::WebP
+        } else {
+            image::ImageFormat::Png
+        };
+        image::save_buffer_with_format(
+            path,
+            &buf,
+            w as u32,
+            h as u32,
+            image::ColorType::Rgba8,
+            fmt,
+        )
+        .is_ok()
     }
 
     fn copy_clip(&self, img: &egui::ColorImage) {
@@ -518,6 +658,7 @@ impl App {
             }
             self.cfg.pos = Some((wl, wt));
             self.pos_save_at = Some(self.now(ctx) + 0.4);
+            self.dlog(&format!("drag end -> {},{} cfg.pos={:?}", wl, wt, self.cfg.pos));
         }
         self.snap_hint = None;
         ctx.request_repaint();
@@ -1674,7 +1815,14 @@ fn handle_size() -> (f32, f32) {
                 .horizontal_scroll_offset(seek.x)
                 .vertical_scroll_offset(seek.y);
         }
-        let out = sa
+        // 套一个尺寸正好等于可视区（最多 10 行 × 10 列）的容器：
+        // ScrollArea 的可用宽高被锁死，不会因为外层多一点空间就露出半列/半行磁块。
+        let out = ui
+            .allocate_ui_with_layout(
+                view,
+                UiLayout::top_down(Align::Min),
+                |ui| {
+        let inner = sa
             .show(ui, |ui| {
             ui.vertical(|ui| {
                 ui.spacing_mut().item_spacing = Vec2::new(gap, gap);
@@ -1825,6 +1973,10 @@ fn handle_size() -> (f32, f32) {
                 }
             });
         });
+        inner
+            },
+            )
+            .inner;
 
         // 滚轮/滚动区自己算出的偏移量回写；拖动滚动条期间以拖动目标为准，偏离超过阈值就继续喂
         let landed = Vec2::new(
@@ -2355,159 +2507,10 @@ fn handle_size() -> (f32, f32) {
             ctx.request_repaint();
         }
     }
-}
 
-// ---------------- eframe 接口 ----------------
-
-impl eframe::App for App {
-    /// 窗口清屏色一律透明：底色/壁纸由面板自己按「背景透明度」画，
-    /// 否则清屏色是纯色底板，调透明度根本看不出效果。
-    fn clear_color(&self, _visuals: &egui::Visuals) -> [f32; 4] {
-        egui::Rgba::TRANSPARENT.to_array()
-    }
-
-    fn logic(&mut self, ctx: &egui::Context, frame: &mut Frame) {
-        if !self.booted {
-            self.boot(frame);
-        }
-        self.pump(ctx);
-
-        // 设置窗里切了主题（草稿也是实时生效）→ 这里补下发一次
-        if self.cfg.theme.is_dark() != self.applied_dark {
-            self.applied_dark = self.cfg.theme.is_dark();
-            crate::theme::apply(ctx, self.applied_dark);
-            self.dlog(&format!("theme -> {}", self.cfg.theme.label()));
-        }
-
-        if self.boot_at == 0.0 {
-            self.boot_at = self.now(ctx);
-            self.last_hover = self.boot_at;
-        }
-
-        if let Stage::Hiding { at } = self.stage {
-            if self.now(ctx) - at > 0.12 {
-                self.capture_now(ctx);
-            } else {
-                ctx.request_repaint_after(std::time::Duration::from_millis(30));
-            }
-        }
-        self.pin_tick(ctx);
-        self.drag_win_tick(ctx);
-        self.dock_tick(ctx);
-        self.guard_tick(ctx);
-        self.sync_pos_tick(ctx);
-
-        // 面板隐藏（收进托盘）后也保持低频唤醒，否则托盘 / 热键事件没机会被处理
-        ctx.request_repaint_after(std::time::Duration::from_millis(200));
-    }
-    fn ui(&mut self, ui: &mut Ui, _frame: &mut Frame) {
-        let ctx = ui.ctx().clone();
-
-        // 需要在画的字体：配置里实际用到的才加载
-        let keys = needed_fonts(&self.cfg);
-        let k = keys.join(",");
-        if k != self.fonts_key {
-            self.fonts_key = k;
-            let (defs, _) = build_fonts(&keys);
-            ctx.set_fonts(defs);
-        }
-
-        // 面板尺寸 = 公式基准 + 实测溢出补偿（磁块间距调大后不会被裁掉）
-        let base0 = self.cfg.panel_size();
-        // 高度按"实测的标题行→网格顶偏移"重算：公式里 TITLE_H/pad 与实际布局差几个像素，
-        // 会整行把最后一行磁块裁在面板外；这里直接用真实偏移给高度（首帧还没测到时先用公式）。
-        let base = if self.grid_off > 0.0 {
-            let bar = if self.cfg.need_hbar() {
-                crate::config::GRID_BAR
-            } else {
-                0.0
-            };
-            (
-                base0.0,
-                self.grid_off + self.cfg.view_h() + bar + crate::config::VPAD,
-            )
-        } else {
-            base0
-        };
-        if base != self.base_size {
-            self.base_size = base;
-            self.panel_extra = Vec2::ZERO;
-        }
-        let (pw, ph) = (base.0 + self.panel_extra.x, base.1 + self.panel_extra.y);
-
-        if !self.placed {
-            self.frames += 1;
-            if self.frames >= 3 {
-                let ppp = ctx.pixels_per_point();
-                let (wp, hp) = ((pw * ppp).round() as i32, (ph * ppp).round() as i32);
-                let (ax, ay, bx, by) = platform::work_area(0, 0);
-                let (x, y) = match self.cfg.pos {
-                    Some((x, y)) => (x, y),
-                    None => (bx - wp - 40, ay + 60),
-                };
-                let y = y.clamp(ay, (by - hp).max(ay));
-                let x = x.clamp(ax, (bx - wp).max(ax));
-                ctx.send_viewport_cmd(egui::ViewportCommand::OuterPosition(Pos2::new(
-                    x as f32 / ppp,
-                    y as f32 / ppp,
-                )));
-                self.placed = true;
-            }
-        }
-
-        if self.retracted {
-            egui::CentralPanel::default()
-                .frame(egui::Frame::NONE.fill(Color32::TRANSPARENT))
-                .show(ui, |ui| self.draw_handle(ui));
-            ctx.request_repaint_after(std::time::Duration::from_millis(80));
-            return;
-        }
-
-        let ppp = ctx.pixels_per_point();
-        let want = ((pw * ppp) as i32, (ph * ppp) as i32);
-        if want != self.last_size && self.last_size != (0, 0) {
-            ctx.send_viewport_cmd(egui::ViewportCommand::InnerSize(Vec2::new(pw, ph)));
-        }
-        self.last_size = want;
-        self.wall.sync(&ctx, &self.cfg, Vec2::new(pw, ph));
-        if let Some(e) = self.wall.err.clone() {
-            if !self.msg.as_ref().map(|m| m.0 == e).unwrap_or(false) {
-                self.msg = Some((e, self.now(&ctx)));
-            }
-        }
-
-        let radius = if self.cfg.bg_mode == BgMode::Image {
-            0
-        } else {
-            self.cfg.tile_radius.min(18.0) as u8
-        };
-        // 设置窗里的草稿每帧实时套进配置，主界面即时联动
-        self.apply_drafts();
-        let pad = self.cfg.panel_pad.clamp(0.0, 40.0);
-        egui::CentralPanel::default()
-            .frame(
-                egui::Frame::NONE
-                    .fill(self.panel_bg())
-                    .corner_radius(radius)
-                    // 左右 = 可调的左右边距；上下固定，不开放调节
-                    .inner_margin(egui::Margin::symmetric(pad as i8, VPAD as i8)),
-            )
-            .show(ui, |ui| self.draw_panel(ui));
-
-        // 磁块间距 / 边距调大导致内容超出时，把窗口补到实测需要的大小（下一帧生效）
-        if self.panel_over.x > 0.5 || self.panel_over.y > 0.5 {
-            let (ax, ay, bx, by) = platform::work_area(0, 0);
-            let cap = Vec2::new((bx - ax) as f32 / ppp, (by - ay) as f32 / ppp);
-            let extra = self.panel_extra + self.panel_over + Vec2::splat(1.0);
-            self.panel_extra = Vec2::new(
-                extra.x.min((cap.x - base.0).max(0.0)),
-                extra.y.min((cap.y - base.1).max(0.0)),
-            );
-            ctx.request_repaint();
-        }
-
-        self.show_dialogs(&ctx);
-
+    /// 截图叠加层：铺满整屏的独立 viewport。
+    /// 抽成方法是因为"收成抓手条"时 ui() 会提前 return，不抽出来那个状态下就永远截不了图。
+    fn shot_overlay(&mut self, ctx: &egui::Context) {
         // 截图叠加层
         if self.stage == Stage::Active {
             let has_shot = self.shot.is_some();
@@ -2564,32 +2567,304 @@ impl eframe::App for App {
                     let h = ((sel.height() * scale).round() as i32).max(1);
                     // 叠加层此刻仍在屏幕上，直接 GDI 抓这一块（含标注）
                     let cap = platform::capture_rect(x, y, w, h);
-                    self.stage = Stage::Idle;
-                    self.shot = None;
+                    self.end_shot();
                     if let Some(c) = cap {
                         let img = egui::ColorImage::from_rgba_unmultiplied(
                             [c.w, c.h],
                             &c.rgba,
                         );
-                        let t = self.now(&ctx);
                         self.copy_clip(&img);
                         if save {
-                            self.store_png(&img);
-                            self.msg = Some(("已保存到截图目录，并复制到剪贴板".into(), t));
+                            // 保存 = 弹系统「另存为」，由用户自己选路径（文件格式按扩展名走）
+                            let dir = self.cfg.shot_save_dir.clone();
+                            let name = format!("{}.png", platform::local_stamp());
+                            self.dlog(&format!("shot save: 打开另存为 dir={dir} name={name}"));
+                            let owner = self.hwnd.unwrap_or(std::ptr::null_mut());
+                            match platform::save_file_dialog(owner, &dir, &name) {
+                                Some(path) => {
+                                    let ok = self.save_png_to(&img, &path);
+                                    // 对话框可能开着很久，提示时间要在关闭之后重新计
+                                    let t = self.now(&ctx);
+                                    self.msg = Some((
+                                        if ok {
+                                            format!("已保存到 {path}，并复制到剪贴板")
+                                        } else {
+                                            "保存失败（路径不可写？），图片已复制到剪贴板".to_string()
+                                        },
+                                        t,
+                                    ));
+                                    self.dlog(&format!("shot save: path={path} ok={ok}"));
+                                }
+                                None => {
+                                    let t = self.now(&ctx);
+                                    self.msg = Some(("已取消保存，图片已复制到剪贴板".into(), t));
+                                    self.dlog("shot save: 用户取消");
+                                }
+                            }
                         } else {
+                            let t = self.now(&ctx);
                             self.msg = Some(("已复制到剪贴板".into(), t));
                         }
                     } else {
                         self.msg = Some(("截图失败".into(), self.now(&ctx)));
                     }
                 } else if esc || matches!(act, Some(ShotAction::Copy(_))) {
-                    self.stage = Stage::Idle;
-                    self.shot = None;
+                    self.end_shot();
                 }
             } else {
-                self.stage = Stage::Idle;
+                self.end_shot();
             }
         }
+        ctx.request_repaint_after(std::time::Duration::from_millis(50));
+    }
+}
+
+// ---------------- eframe 接口 ----------------
+
+
+impl eframe::App for App {
+    /// 窗口清屏色一律透明：底色/壁纸由面板自己按「背景透明度」画，
+    /// 否则清屏色是纯色底板，调透明度根本看不出效果。
+    fn clear_color(&self, _visuals: &egui::Visuals) -> [f32; 4] {
+        egui::Rgba::TRANSPARENT.to_array()
+    }
+
+    fn logic(&mut self, ctx: &egui::Context, frame: &mut Frame) {
+        if !self.booted {
+            self.boot(frame);
+        }
+        // 截图稳定性自检：exe 同目录放 shot-stress.flag（内容写次数，如 3）或设
+        // MINIDESKTOP_SHOT_STRESS=3，启动即连抓 N 次并立刻丢弃，用来核对
+        // "全屏抓图的大块分配/释放"之后内存能否回落。正常使用不会触发。
+        if self.booted && !self.shot_stress_done {
+            self.shot_stress_done = true;
+            match shot_stress() {
+                Some(ShotStress::Times(n)) => {
+                    for _ in 0..n.clamp(1, 20) {
+                        self.capture_now(ctx);
+                        self.shot = None;
+                    }
+                    self.stage = Stage::Idle;
+                    self.restore_panel_pos();
+                    self.dlog(&format!("shot-stress done x{n}"));
+                }
+                Some(ShotStress::Show) => {
+                    self.capture_now(ctx);
+                    self.dlog("shot-stress show: 停在截图覆盖层");
+                }
+                None => {}
+            }
+        }
+        // 截图自检（抓手条）：shot-retract.flag 存在时，等 handle-preview 把面板收成
+        // 抓手条后从后台线程调 request_shot()，验证"吸附收起状态也能截图"。
+        if self.booted && self.retracted && !self.tray_shot_done {
+            let flag = std::env::current_exe()
+                .ok()
+                .and_then(|p| p.parent().map(|d| d.join("shot-retract.flag")))
+                .map(|p| p.exists())
+                .unwrap_or(false);
+            if flag {
+                let t = self.now(ctx);
+                if self.tray_shot_at == 0.0 {
+                    self.tray_shot_at = t + 1.0;
+                } else if t >= self.tray_shot_at {
+                    self.tray_shot_done = true;
+                    self.dlog("shot-retract: 抓手条状态下调 request_shot");
+                    std::thread::spawn(|| {
+                        std::thread::sleep(std::time::Duration::from_millis(300));
+                        platform::request_shot();
+                    });
+                }
+            }
+        }
+        // 截图热键自检：exe 同目录放 shot-tray.flag，启动 1.2s 后把面板收进托盘，
+        // 再从后台线程调 request_shot()（等同按热键），用于验证"非前台也能截图"。
+        if self.booted && !self.tray_shot_done && tray_shot_flag() {
+            let t = self.now(ctx);
+            if self.tray_shot_at == 0.0 {
+                self.tray_shot_at = t + 1.2;
+            } else if t >= self.tray_shot_at {
+                self.tray_shot_done = true;
+                self.visible = false;
+                platform::set_main_visible(false);
+                self.dlog("shot-tray: 面板已收进托盘，800ms 后后台 request_shot");
+                std::thread::spawn(|| {
+                    std::thread::sleep(std::time::Duration::from_millis(800));
+                    platform::request_shot();
+                });
+            }
+        }
+        // 托盘点击自检：exe 同目录出现 tray-poke.flag 即模拟一次"单击托盘图标"
+        //（走 wake_existing -> WM_TRAY/WM_LBUTTONUP，和真点图标同一条路径），用完自动删
+        if self.booted {
+            let flag = std::env::current_exe()
+                .ok()
+                .and_then(|p| p.parent().map(|d| d.join("tray-poke.flag")));
+            if let Some(f) = flag {
+                if f.exists() {
+                    let _ = std::fs::remove_file(&f);
+                    self.dlog(&format!(
+                        "tray-poke: 模拟点托盘 cfg.pos={:?}",
+                        self.cfg.pos
+                    ));
+                    platform::wake_existing();
+                }
+            }
+        }
+        self.pump(ctx);
+
+        // 设置窗里切了主题（草稿也是实时生效）→ 这里补下发一次
+        if self.cfg.theme.is_dark() != self.applied_dark {
+            self.applied_dark = self.cfg.theme.is_dark();
+            crate::theme::apply(ctx, self.applied_dark);
+            self.dlog(&format!("theme -> {}", self.cfg.theme.label()));
+        }
+
+        if self.boot_at == 0.0 {
+            self.boot_at = self.now(ctx);
+            self.last_hover = self.boot_at;
+        }
+
+        if let Stage::Hiding { at } = self.stage {
+            if self.now(ctx) - at > 0.12 {
+                self.capture_now(ctx);
+            } else {
+                ctx.request_repaint_after(std::time::Duration::from_millis(30));
+            }
+        }
+        self.pin_tick(ctx);
+        self.drag_win_tick(ctx);
+        self.dock_tick(ctx);
+        self.guard_tick(ctx);
+        self.sync_pos_tick(ctx);
+
+        // 面板隐藏（收进托盘）后也保持低频唤醒，否则托盘 / 热键事件没机会被处理
+        ctx.request_repaint_after(std::time::Duration::from_millis(200));
+    }
+    fn ui(&mut self, ui: &mut Ui, _frame: &mut Frame) {
+        let ctx = ui.ctx().clone();
+
+        // 需要在画的字体：配置里实际用到的才加载
+        let keys = needed_fonts(&self.cfg);
+        let k = keys.join(",");
+        if k != self.fonts_key {
+            self.fonts_key = k;
+            let (defs, _) = build_fonts(&keys);
+            ctx.set_fonts(defs);
+        }
+
+        // 面板尺寸 = 公式基准 + 实测溢出补偿（磁块间距调大后不会被裁掉）
+        let base0 = self.cfg.panel_size();
+        // 高度同时看三份：公式、实际测到的"面板顶→网格顶偏移 + 网格高"、
+        // 以及标签条那一列自己的高度（竖版标签多时比网格还高）。三者取大，
+        // 保证最后一行磁块 / 最后一个分组标签都不会被面板底边裁掉。
+        let base = if self.grid_off > 0.0 {
+            let bar = if self.cfg.need_hbar() {
+                crate::config::GRID_BAR
+            } else {
+                0.0
+            };
+            // 底部留白给到 2*VPAD：磁块底边和面板底边之间始终有一条看得见的缝，
+            // 视觉上不会像"被面板切掉一截"
+            let bottom = crate::config::VPAD * 2.0;
+            let by_grid = self.grid_off + self.cfg.view_h() + bar + bottom;
+            // 竖版左侧标签列可能比网格还高（分组多时），高度下限要把它算进来；
+            // 横版标签条在标题行里，公式已经算过，不能再按列的堆叠高度撑高。
+            let by_strip = if self.cfg.layout == crate::config::Layout::Vertical {
+                self.grid_off + self.cfg.strip_need_h() + bottom
+            } else {
+                0.0
+            };
+            (base0.0, base0.1.max(by_grid).max(by_strip))
+        } else {
+            base0
+        };
+        if base != self.base_size {
+            self.base_size = base;
+            self.panel_extra = Vec2::ZERO;
+        }
+        let (pw, ph) = (base.0 + self.panel_extra.x, base.1 + self.panel_extra.y);
+
+        if !self.placed {
+            self.frames += 1;
+            if self.frames >= 3 {
+                let ppp = ctx.pixels_per_point();
+                let (wp, hp) = ((pw * ppp).round() as i32, (ph * ppp).round() as i32);
+                let (ax, ay, bx, by) = platform::work_area(0, 0);
+                let (x, y) = match self.cfg.pos {
+                    Some((x, y)) => (x, y),
+                    None => (bx - wp - 40, ay + 60),
+                };
+                let y = y.clamp(ay, (by - hp).max(ay));
+                let x = x.clamp(ax, (bx - wp).max(ax));
+                ctx.send_viewport_cmd(egui::ViewportCommand::OuterPosition(Pos2::new(
+                    x as f32 / ppp,
+                    y as f32 / ppp,
+                )));
+                self.placed = true;
+            }
+        }
+
+        if self.retracted {
+            egui::CentralPanel::default()
+                .frame(egui::Frame::NONE.fill(Color32::TRANSPARENT))
+                .show(ui, |ui| self.draw_handle(ui));
+            // 收成抓手条时也要能截图：叠加层得在这里画，不能跟着面板一起被 return 掉
+            self.shot_overlay(&ctx);
+            ctx.request_repaint_after(std::time::Duration::from_millis(80));
+            return;
+        }
+
+        let ppp = ctx.pixels_per_point();
+        let want = ((pw * ppp) as i32, (ph * ppp) as i32);
+        // 关键：首帧也必须下发。以前这里用 `last_size != (0,0)` 挡了首帧，
+        // 窗口就一直停在 main.rs 用旧公式算的初始尺寸（比实际需要小 9px），
+        // 表现为"一打开最下面一行磁块就被面板底边截掉"。
+        if want != self.last_size {
+            ctx.send_viewport_cmd(egui::ViewportCommand::InnerSize(Vec2::new(pw, ph)));
+        }
+        self.last_size = want;
+        self.wall.sync(&ctx, &self.cfg, Vec2::new(pw, ph));
+        if let Some(e) = self.wall.err.clone() {
+            if !self.msg.as_ref().map(|m| m.0 == e).unwrap_or(false) {
+                self.msg = Some((e, self.now(&ctx)));
+            }
+        }
+
+        let radius = if self.cfg.bg_mode == BgMode::Image {
+            0
+        } else {
+            self.cfg.tile_radius.min(18.0) as u8
+        };
+        // 设置窗里的草稿每帧实时套进配置，主界面即时联动
+        self.apply_drafts();
+        let pad = self.cfg.panel_pad.clamp(0.0, 40.0);
+        egui::CentralPanel::default()
+            .frame(
+                egui::Frame::NONE
+                    .fill(self.panel_bg())
+                    .corner_radius(radius)
+                    // 左右 = 可调的左右边距；上下固定，不开放调节
+                    .inner_margin(egui::Margin::symmetric(pad as i8, VPAD as i8)),
+            )
+            .show(ui, |ui| self.draw_panel(ui));
+
+        // 磁块间距 / 边距调大导致内容超出时，把窗口补到实测需要的大小（下一帧生效）
+        if self.panel_over.x > 0.5 || self.panel_over.y > 0.5 {
+            let (ax, ay, bx, by) = platform::work_area(0, 0);
+            let cap = Vec2::new((bx - ax) as f32 / ppp, (by - ay) as f32 / ppp);
+            let extra = self.panel_extra + self.panel_over + Vec2::splat(1.0);
+            self.panel_extra = Vec2::new(
+                extra.x.min((cap.x - base.0).max(0.0)),
+                extra.y.min((cap.y - base.1).max(0.0)),
+            );
+            ctx.request_repaint();
+        }
+
+        self.show_dialogs(&ctx);
+
+        // 截图叠加层（抓手条状态下走上面的分支，也在那里调一次）
+        self.shot_overlay(&ctx);
 
         if let Some((m, t)) = self.msg.clone() {
             if self.now(&ctx) - t < 2.5 {
@@ -2974,18 +3249,45 @@ fn font_dir() -> std::path::PathBuf {
     ))
 }
 
+/// 把一个字体文件 mmap 进来（不读进堆）：字体页变成 file-backed，用完可以还给系统，
+/// 私有提交不再随字体文件大小膨胀。字体在 %SystemRoot%\Fonts 下，运行期不会被改写。
+fn map_font_file(path: &std::path::Path) -> Option<std::sync::Arc<egui::FontData>> {
+    let f = std::fs::File::open(path).ok()?;
+    // SAFETY: 只读映射；映射对象本身被 Box::leak 成 'static，生命周期覆盖进程剩余时间
+    let mm = unsafe { memmap2::Mmap::map(&f) }.ok()?;
+    let leaked: &'static memmap2::Mmap = Box::leak(Box::new(mm));
+    Some(std::sync::Arc::new(egui::FontData::from_static(
+        &leaked[..],
+    )))
+}
+
+/// 同一字体文件只映射一次（"默认（黑体）"和"黑体"都指向 simhei.ttf，原先会各读一份进堆）
+fn font_from_cache(
+    cache: &mut Vec<(std::path::PathBuf, std::sync::Arc<egui::FontData>)>,
+    dir: &std::path::Path,
+    name: &str,
+) -> Option<std::sync::Arc<egui::FontData>> {
+    let p = dir.join(name);
+    if let Some((_, d)) = cache.iter().find(|(q, _)| *q == p) {
+        return Some(d.clone());
+    }
+    let d = map_font_file(&p)?;
+    cache.push((p, d.clone()));
+    Some(d)
+}
+
 /// 返回字体定义与"确实加载成功"的 key 列表
 fn build_fonts(keys: &[String]) -> (egui::FontDefinitions, Vec<String>) {
     let mut fonts = egui::FontDefinitions::default();
     let mut loaded: Vec<String> = Vec::new();
-    // 兜底中文字体
+    let dir = font_dir();
+    let mut cache: Vec<(std::path::PathBuf, std::sync::Arc<egui::FontData>)> = Vec::new();
+
+    // 兜底中文字体（界面文字用，视觉与旧版一致：仍是黑体）
     let mut cjk_ok = false;
     for name in ["simhei.ttf", "Deng.ttf", "simkai.ttf", "simsun.ttc"] {
-        if let Ok(bytes) = std::fs::read(font_dir().join(name)) {
-            fonts.font_data.insert(
-                "cjk".to_owned(),
-                std::sync::Arc::new(egui::FontData::from_owned(bytes)),
-            );
+        if let Some(d) = font_from_cache(&mut cache, &dir, name) {
+            fonts.font_data.insert("cjk".to_owned(), d);
             cjk_ok = true;
             break;
         }
@@ -2996,11 +3298,8 @@ fn build_fonts(keys: &[String]) -> (egui::FontDefinitions, Vec<String>) {
         }
     }
     for k in keys {
-        if let Ok(bytes) = std::fs::read(font_dir().join(font_file(k))) {
-            fonts.font_data.insert(
-                k.clone(),
-                std::sync::Arc::new(egui::FontData::from_owned(bytes)),
-            );
+        if let Some(d) = font_from_cache(&mut cache, &dir, font_file(k)) {
+            fonts.font_data.insert(k.clone(), d);
             let mut list = vec![k.clone()];
             if cjk_ok {
                 list.push("cjk".to_owned());

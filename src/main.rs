@@ -11,6 +11,10 @@ mod shot;
 mod theme;
 mod tilefx;
 
+// 分配器实测结论（0.9.5）：不改用 mimalloc / jemalloc。本机实测换成 mimalloc 后
+// 空闲态 +5.8 MB 工作集 / +10.7 MB 私有，反复抓屏后更是多留 34 MB；
+// 默认的 Windows 堆在"抓屏大块分配→释放"之后私有内存只多 0.3 MB，本身就够用。
+
 pub fn shot_viewport_id() -> egui::ViewportId {
     egui::ViewportId::from_hash_of("minidesktop-shot-viewport")
 }

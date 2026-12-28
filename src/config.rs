@@ -734,13 +734,13 @@ impl Config {
             // 竖版：pad | 标签条 | MID | 磁块 | pad；竖向：标题 24 + pad + 内容
             Layout::Vertical => (
                 pad * 2.0 + strip_w + mid + grid_w + bar,
-                grid_h.max(self.strip_stack_h()) + pad + TITLE_H + VPAD * 2.0
+                grid_h.max(self.strip_stack_h()) + pad + TITLE_H + VPAD * 3.0
                     + if self.need_hbar() { GRID_BAR } else { 0.0 },
             ),
             // 横版：标签条已经和设置/关闭按钮同处标题行，不再单独占一行高度
             Layout::Horizontal => (
                 grid_w.max(self.strip_stack_w()) + pad * 2.0 + bar,
-                grid_h + pad + TITLE_H.max(strip_h) + VPAD * 2.0
+                grid_h + pad + TITLE_H.max(strip_h) + VPAD * 3.0
                     + if self.need_vbar() { GRID_BAR } else { 0.0 },
             ),
         }
@@ -764,6 +764,15 @@ impl Config {
             STRIP_MAX_V
         } else {
             STRIP_MAX_H
+        }
+    }
+
+    /// 标签条在"高度方向"实际占多少：竖版是左侧标签列的总高，
+    /// 横版标签条已经并进标题行，只按单个标签高度算（别拿竖版那套堆叠高度）。
+    pub fn strip_need_h(&self) -> f32 {
+        match self.layout {
+            Layout::Vertical => self.strip_stack_h(),
+            Layout::Horizontal => self.strip_h(),
         }
     }
 
@@ -800,7 +809,10 @@ pub const GRID_MAX_COLS: usize = 10;
 /// 滚动条占用的窄通道宽度（自绘滚动条画在这里）
 pub const GRID_BAR: f32 = 10.0;
 /// 面板标题行（齿轮/关闭那一行）占的高度
-pub const TITLE_H: f32 = 24.0;
+/// 标题行（右上角 ＋ / 主题 / 齿轮 / 关闭 那一排）的真实高度。
+/// 之前写 24 比实际小 9px，导致按公式算出来的面板高度永远差一截，
+/// 最后一行磁块被面板底边裁掉；这里改成实测的 33，与 runtime 测到的 grid_off 一致。
+pub const TITLE_H: f32 = 33.0;
 /// 分组标签条与磁块之间的固定留白（不随左右边距变化）
 pub const MID_GAP: f32 = 6.0;
 

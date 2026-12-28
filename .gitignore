@@ -17,4 +17,5 @@ config.json.bak-*
 
 # 个人笔记与规范（仅本地）
 /AGENTS.md
-/docs/开发笔记.md
+/AGENTS.md.bak-*
+/docs/

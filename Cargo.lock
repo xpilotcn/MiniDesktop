@@ -1059,12 +1059,13 @@ dependencies = [
 
 [[package]]
 name = "minidesktop"
-version = "0.9.4"
+version = "0.9.10"
 dependencies = [
  "arboard",
  "eframe",
  "egui",
  "image",
+ "memmap2",
  "raw-window-handle",
  "serde",
  "serde_json",
