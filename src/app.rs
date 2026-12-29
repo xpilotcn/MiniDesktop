@@ -789,12 +789,11 @@ impl App {
         }
         if inside {
             self.last_hover = now;
-        } else if self.edge_hide_active()
-            && dock.is_some()
-            && !self.busy()
-            && now > self.boot_at + 4.0
-        {
-            // 展开后鼠标一离开主界面就立刻收起（不再等 0.9 秒）
+        } else if self.cfg.edge_hide && dock.is_some() && !self.busy() && now > self.boot_at + 4.0 {
+            // 只要面板此刻真的贴在屏幕边上，鼠标离开就收起 —— 不管有没有锁定置顶。
+            // 用"是否贴边"代替以前的"是否锁定置顶"：抓手条在 retract() 里强制置顶，
+            // 摸得到就一定唤得回，所以未锁定时也没必要留着不收了（那样会表现为
+            // "从抓手弹出后，鼠标移出去再也不隐藏"）。没贴边（dock=None）的面板照样不收。
             self.retract(ctx);
         }
     }
@@ -951,13 +950,6 @@ impl App {
         if !self.cfg.always_on_top {
             platform::raise_window(h);
         }
-    }
-
-    /// 贴边自动收起是否生效：既要开着 edge_hide，也要「锁定置顶」。
-    /// 不置顶时抓手条会被别的窗口盖住，鼠标够不着就再也展不开面板，
-    /// 所以解锁期间一律不自动收边（配置里的 edge_hide 保持原值，重新锁定即恢复）。
-    pub(crate) fn edge_hide_active(&self) -> bool {
-        self.cfg.edge_hide && self.cfg.always_on_top
     }
 
     /// 唤回面板后，若还紧贴屏幕边就把它往屏内推 24px：
