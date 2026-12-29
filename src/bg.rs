@@ -6,6 +6,8 @@ use crate::config::{BgMode, Config};
 
 pub struct Wallpaper {
     key: String,
+    /// 上次生成纹理用的像素尺寸（面板尺寸小幅抖动时不重建，省一次整图解码）
+    size: (u32, u32),
     tex: Option<TextureHandle>,
     pub err: Option<String>,
 }
@@ -14,6 +16,7 @@ impl Wallpaper {
     pub fn new() -> Self {
         Wallpaper {
             key: String::new(),
+            size: (0, 0),
             tex: None,
             err: None,
         }
@@ -27,17 +30,22 @@ impl Wallpaper {
     pub fn sync(&mut self, ctx: &Context, cfg: &Config, panel: Vec2) {
         if cfg.bg_mode != BgMode::Image || cfg.bg_image.trim().is_empty() {
             self.key.clear();
+            self.size = (0, 0);
             self.tex = None;
             return;
         }
         let ppp = ctx.pixels_per_point();
         let w = ((panel.x * ppp).round() as u32).clamp(32, 3000);
         let h = ((panel.y * ppp).round() as u32).clamp(32, 3000);
-        let key = format!("{}|{:.1}|{}x{}", cfg.bg_image, cfg.bg_blur, w, h);
-        if key == self.key {
+        let key = format!("{}|{:.1}", cfg.bg_image, cfg.bg_blur);
+        // 尺寸只差几像素就当没变：调面板尺寸/换分组时会连着重解码整张图，没必要
+        let close = (w as i64 - self.size.0 as i64).abs() <= 4
+            && (h as i64 - self.size.1 as i64).abs() <= 4;
+        if key == self.key && close {
             return;
         }
         self.key = key;
+        self.size = (w, h);
         match build(&cfg.bg_image, w, h, cfg.bg_blur) {
             Ok(img) => {
                 self.err = None;

@@ -75,7 +75,12 @@ pub struct Shot {
     cur: Option<Pos2>,
     pub text_edit: Option<(Pos2, String)>,
     pub hover_win: Option<Rect>,
+    /// CPU 侧保留的像素（只留选区那一块，供马赛克取色），不再是整屏
     src: std::sync::Arc<egui::ColorImage>,
+    /// 上面这块像素对应整屏的左上角像素坐标
+    px: (usize, usize),
+    /// 是否已经把 CPU 缓冲裁到选区（选区确定后只做一次）
+    cpu_cropped: bool,
 }
 
 /// 把抓屏拿到的 RGBA 字节串原地当成 Color32 序列（Color32 就是 4 字节 [r,g,b,a]、对齐 1），
@@ -92,6 +97,13 @@ fn into_pixels(rgba: Vec<u8>) -> Box<[egui::Color32]> {
     // SAFETY: 长度按 4 字节对齐换算，Box<[u8]> 的分配布局(length*1) 与 Box<[Color32]>(length*4)
     //         完全等价，drop 时按同一块内存、同一大小释放。
     unsafe { Box::from_raw(std::ptr::slice_from_raw_parts_mut(ptr, n)) }
+}
+
+/// 面板上的点 -> 缓冲区像素坐标（缓冲区可能只是整屏里裁出来的一块，故要减去偏移并夹住边界）
+fn px_from_point(p: Pos2, scale: f32, off: (usize, usize), size: [usize; 2]) -> (usize, usize) {
+    let x = ((p.x * scale).round() - off.0 as f32).clamp(0.0, size[0].max(1) as f32 - 1.0) as usize;
+    let y = ((p.y * scale).round() - off.1 as f32).clamp(0.0, size[1].max(1) as f32 - 1.0) as usize;
+    (x, y)
 }
 
 impl Shot {
@@ -124,18 +136,44 @@ impl Shot {
             text_edit: None,
             hover_win: None,
             src,
+            px: (0, 0),
+            cpu_cropped: false,
         }
     }
 
-    /// 本地点 -> 原图像素
+    /// 选区确定后，把 CPU 侧整屏缓冲裁成选区那一块：纹理（GPU）仍留整屏保证画面一致，
+    /// 但省下整屏那份 RGBA（2560×1387 约 14 MB）的常驻内存。
+    fn crop_cpu_to_selection(&mut self) {
+        if self.cpu_cropped {
+            return;
+        }
+        self.cpu_cropped = true;
+        let Some(sel) = self.sel else { return };
+        let (w, h) = (self.img_size[0], self.img_size[1]);
+        let x0 = (sel.min.x * self.scale).round().max(0.0) as usize;
+        let y0 = (sel.min.y * self.scale).round().max(0.0) as usize;
+        let x1 = ((sel.max.x * self.scale).round() as isize).clamp(0, w as isize) as usize;
+        let y1 = ((sel.max.y * self.scale).round() as isize).clamp(0, h as isize) as usize;
+        let (x0, x1) = (x0.min(w), x1.max(x0.min(w)));
+        let (y0, y1) = (y0.min(h), y1.max(y0.min(h)));
+        let (cw, ch) = (x1.saturating_sub(x0), y1.saturating_sub(y0));
+        if cw < 2 || ch < 2 {
+            return;
+        }
+        let mut px = vec![egui::Color32::TRANSPARENT; cw * ch];
+        for y in 0..ch {
+            let s = (y0 + y) * w + x0;
+            let d = y * cw;
+            px[d..d + cw].copy_from_slice(&self.src.pixels()[s..s + cw]);
+        }
+        self.src = std::sync::Arc::new(egui::ColorImage::new([cw, ch], px));
+        self.img_size = [cw, ch];
+        self.px = (x0, y0);
+    }
+
+    /// 本地点 -> 原图像素（按裁剪后保留的缓冲区换算）
     fn to_px(&self, p: Pos2) -> (usize, usize) {
-        let x = (p.x * self.scale)
-            .round()
-            .clamp(0.0, self.img_size[0] as f32 - 1.0) as usize;
-        let y = (p.y * self.scale)
-            .round()
-            .clamp(0.0, self.img_size[1] as f32 - 1.0) as usize;
-        (x, y)
+        px_from_point(p, self.scale, self.px, self.img_size)
     }
 
     fn sample(&self, p: Pos2) -> Color32 {
@@ -318,7 +356,9 @@ impl Shot {
                 }
             }
         } else {
-            // 标注阶段：在选区内绘制
+            // 标注阶段：进这一阶段说明选区定了，先把 CPU 侧整屏缓冲裁到选区（省内存）
+            self.crop_cpu_to_selection();
+            // 在选区内绘制
             if let Some(s) = sel {
                 if resp.drag_started() {
                     if let Some(p) = pos {
@@ -620,5 +660,35 @@ impl Shot {
                 }
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn 未裁剪时点与像素一一对应() {
+        let (x, y) = px_from_point(Pos2::new(10.0, 20.0), 1.0, (0, 0), [100, 100]);
+        assert_eq!((x, y), (10, 20));
+    }
+
+    #[test]
+    fn 裁剪后要减去左上角偏移() {
+        // 缓冲区是从整屏 (100,50) 处裁出来的，点 (10,20) 应落到缓冲区 (10,20)
+        let (x, y) = px_from_point(Pos2::new(110.0, 70.0), 1.0, (100, 50), [200, 200]);
+        assert_eq!((x, y), (10, 20));
+    }
+
+    #[test]
+    fn 高dpi下按比例换算() {
+        let (x, y) = px_from_point(Pos2::new(10.0, 20.0), 2.0, (10, 20), [500, 500]);
+        assert_eq!((x, y), (10, 20));
+    }
+
+    #[test]
+    fn 越界会被夹到缓冲区边界内() {
+        let (x, y) = px_from_point(Pos2::new(-50.0, 9999.0), 1.0, (10, 10), [40, 30]);
+        assert_eq!((x, y), (0, 29));
     }
 }
