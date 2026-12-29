@@ -182,20 +182,18 @@ impl App {
                 };
                 let p = ui.painter();
                 let ctr = rect.center();
-                let r = 5.0;
-                p.circle_stroke(ctr, r, Stroke::new(1.4, c));
-                p.circle_filled(ctr, 1.6, c);
-                for k in 0..8 {
-                    let a = std::f32::consts::TAU * (k as f32) / 8.0;
-                    let (s, co) = (a.sin(), a.cos());
-                    p.line_segment(
-                        [
-                            Pos2::new(ctr.x + co * r, ctr.y + s * r),
-                            Pos2::new(ctr.x + co * (r + 2.6), ctr.y + s * (r + 2.6)),
-                        ],
-                        Stroke::new(1.4, c),
-                    );
-                }
+                // 六角螺母 + 中心圆孔：闭合多边形轮廓，和左边「太阳/月亮」的放射状图案不是一套形状，
+                // 24×20 的小框里也不会糊成一团（旧的圆环+8 根放射齿会被看成太阳）
+                let r_out = 7.0;
+                let hex: Vec<Pos2> = (0..6)
+                    .map(|k| {
+                        let a =
+                            std::f32::consts::TAU * (k as f32) / 6.0 + std::f32::consts::FRAC_PI_6;
+                        Pos2::new(ctr.x + a.cos() * r_out, ctr.y + a.sin() * r_out)
+                    })
+                    .collect();
+                p.add(egui::Shape::closed_line(hex, Stroke::new(1.6, c)));
+                p.circle_stroke(ctr, 3.0, Stroke::new(1.6, c));
                 if resp.clicked() || click_in(ui, rect) {
                     if !self.settings_open {
                         // 记住打开时的那一刻配置，点「关闭」要能整体回滚
