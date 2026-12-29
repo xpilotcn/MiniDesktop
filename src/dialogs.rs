@@ -39,7 +39,6 @@ fn body_w(_w: f32) -> f32 {
     BODY_W
 }
 
-
 /// 弹窗的中央面板：统一左右内边距（右侧只留 5px 给滚动条），底色跟主题走
 fn dlg_frame(dark: bool) -> egui::Frame {
     egui::Frame::default()
@@ -209,15 +208,7 @@ pub fn stepper_u8(
     unit: &str,
 ) -> bool {
     let mut f = *v as f32;
-    let changed = stepper(
-        ui,
-        label,
-        &mut f,
-        min as f32,
-        max as f32,
-        step as f32,
-        unit,
-    );
+    let changed = stepper(ui, label, &mut f, min as f32, max as f32, step as f32, unit);
     if changed {
         *v = (f.round() as u8).clamp(min, max);
     }
@@ -233,7 +224,11 @@ fn dlog(msg: &str) {
             .ok()
             .and_then(|e| e.parent().map(|d| d.join("dialog.log")))
             .unwrap_or_else(|| std::path::PathBuf::from("dialog.log"));
-        if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(p) {
+        if let Ok(mut f) = std::fs::OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(p)
+        {
             let _ = writeln!(f, "{} {}", platform::local_stamp(), msg);
         }
     }
@@ -315,7 +310,10 @@ pub fn text_input(
                         .set_char_range(Some(egui::text::CCursorRange::select_all_str(text)));
                     st.clone().store(&ctx, id);
                     ctx.memory_mut(|m| m.request_focus(id));
-                    dlog(&format!("select_all {id_salt} len={}", text.chars().count()));
+                    dlog(&format!(
+                        "select_all {id_salt} len={}",
+                        text.chars().count()
+                    ));
                 }
                 _ => {}
             }
@@ -511,7 +509,11 @@ fn copy_to_clip(s: &str) -> Result<(), arboard::Error> {
 }
 
 fn paste_from_clip() -> Option<String> {
-    arboard::Clipboard::new().ok()?.get_text().ok().filter(|s| !s.is_empty())
+    arboard::Clipboard::new()
+        .ok()?
+        .get_text()
+        .ok()
+        .filter(|s| !s.is_empty())
 }
 
 /// 主操作按钮（强调色实底）。宽度、高度全软件统一，不看文字长短。
@@ -598,8 +600,12 @@ impl TileDraft {
                 (0, path.clone(), args.clone(), String::new(), String::new())
             }
             Action::Url { url } => (1, String::new(), String::new(), url.clone(), String::new()),
-            Action::Command { cmd } => (2, String::new(), String::new(), String::new(), cmd.clone()),
-            Action::Folder { path } => (3, path.clone(), String::new(), String::new(), String::new()),
+            Action::Command { cmd } => {
+                (2, String::new(), String::new(), String::new(), cmd.clone())
+            }
+            Action::Folder { path } => {
+                (3, path.clone(), String::new(), String::new(), String::new())
+            }
         };
         TileDraft {
             idx,
@@ -673,178 +679,191 @@ pub fn tile_dialog(ctx: &Context, d: &mut TileDraft, groups: &[String]) -> DlgRe
             egui::CentralPanel::default()
                 .frame(dlg_frame(dark))
                 .show(ui, |ui| {
-                *ui.visuals_mut() = theme::visuals(dark);
-                dlg_scroll_style(ui);
-                // 按钮固定在底部，内容区自己滚动：不滚动也能看到「保存/取消」
-                let body_h = (ui.available_height() - BTN_H - 16.0).max(160.0);
-                dlg_body(ui, dark, w, body_h, |ui| {
-
-                    // ---- 分类（所属分组）----
-                    ui.horizontal(|ui| {
-                        flabel(ui, "分类");
-                        let fw = rest_w(ui);
-                        let cur = groups
-                            .get(d.group)
-                            .cloned()
-                            .unwrap_or_else(|| "常用".to_string());
-                        egui::ComboBox::from_id_salt("md_group")
-                            .selected_text(cur)
-                            .width(fw)
-                            .show_ui(ui, |ui| {
-                                for (i, n) in groups.iter().enumerate() {
-                                    ui.selectable_value(&mut d.group, i, n);
-                                }
-                            });
-                    });
-
-                    // ---- 名称 ----
-                    ui.horizontal(|ui| {
-                        flabel(ui, "名称");
-                        let cw = 46.0;
-                        let fw = (rest_w(ui) - cw).max(120.0);
-                        let r = text_input(
-                            ui,
-                            "tile_label",
-                            &mut d.label,
-                            fw,
-                            "最多 8 个字，留空自动截取",
-                            TILE_NAME_MAX,
-                        );
-                        if d.focus {
-                            r.request_focus();
-                            d.focus = false;
-                        }
-                        let n = d.label.chars().count();
-                        let p = theme::pal_of(ui);
-                        ui.label(
-                            RichText::new(format!("{n}/{TILE_NAME_MAX}"))
-                                .size(SMALL)
-                                .color(p.muted),
-                        );
-                    });
-
-                    // ---- 类型（含该类型的全部字段）----
-                    ui.horizontal(|ui| {
-                        flabel(ui, "类型");
-                        let fw = rest_w(ui);
-                        egui::ComboBox::from_id_salt("md_kind")
-                            .selected_text(["程序", "网站", "命令", "目录"][d.kind.min(3)])
-                            .width(fw)
-                            .show_ui(ui, |ui| {
-                                for (i, n) in ["程序", "网站", "命令", "目录"].iter().enumerate() {
-                                    ui.selectable_value(&mut d.kind, i, *n);
-                                }
-                            });
-                    });
-                    match d.kind {
-                        0 => {
-                            ui.horizontal(|ui| {
-                                flabel(ui, "程序");
-                                let fw = (rest_w(ui) - 66.0).max(120.0);
-                                text_input(ui, "tile_path", &mut d.path, fw, "C:\\Windows\\notepad.exe 或 .lnk", 0);
-                                if ui
-                                    .add_sized(
-                                        [58.0, CTRL_H],
-                                        egui::Button::new(RichText::new("浏览").size(TEXT)),
-                                    )
-                                    .clicked()
-                                {
-                                    if let Some(p) = platform::open_file_dialog(
-                                        "选择要启动的程序",
-                                        "程序\0*.exe;*.lnk;*.bat;*.cmd\0所有文件\0*.*\0\0",
-                                    ) {
-                                        d.path = p;
+                    *ui.visuals_mut() = theme::visuals(dark);
+                    dlg_scroll_style(ui);
+                    // 按钮固定在底部，内容区自己滚动：不滚动也能看到「保存/取消」
+                    let body_h = (ui.available_height() - BTN_H - 16.0).max(160.0);
+                    dlg_body(ui, dark, w, body_h, |ui| {
+                        // ---- 分类（所属分组）----
+                        ui.horizontal(|ui| {
+                            flabel(ui, "分类");
+                            let fw = rest_w(ui);
+                            let cur = groups
+                                .get(d.group)
+                                .cloned()
+                                .unwrap_or_else(|| "常用".to_string());
+                            egui::ComboBox::from_id_salt("md_group")
+                                .selected_text(cur)
+                                .width(fw)
+                                .show_ui(ui, |ui| {
+                                    for (i, n) in groups.iter().enumerate() {
+                                        ui.selectable_value(&mut d.group, i, n);
                                     }
-                                }
-                            });
-                            ui.horizontal(|ui| {
-                                flabel(ui, "参数");
-                                let fw = rest_w(ui);
-                                text_input(ui, "tile_args", &mut d.args, fw, "可留空", 0);
-                            });
-                        }
-                        1 => {
-                            ui.horizontal(|ui| {
-                                flabel(ui, "网址");
-                                let fw = rest_w(ui);
-                                text_input(ui, "tile_url", &mut d.url, fw, "https://", 0);
-                            });
-                        }
-                        2 => {
-                            ui.horizontal(|ui| {
-                                flabel(ui, "命令");
-                                let fw = rest_w(ui);
-                                text_input(ui, "tile_cmd", &mut d.cmd, fw, "如 shutdown /s /t 0", 0);
-                            });
-                        }
-                        _ => {
-                            ui.horizontal(|ui| {
-                                flabel(ui, "目录");
-                                let fw = (rest_w(ui) - 66.0).max(120.0);
-                                text_input(ui, "tile_dir", &mut d.path, fw, "D:\\", 0);
-                                if ui
-                                    .add_sized(
-                                        [58.0, CTRL_H],
-                                        egui::Button::new(RichText::new("浏览").size(TEXT)),
-                                    )
-                                    .clicked()
-                                {
-                                    if let Some(p) = platform::open_file_dialog(
-                                        "选择目录下的任意文件以确定目录",
-                                        "所有文件\0*.*\0\0",
-                                    ) {
-                                        let mut pb = std::path::PathBuf::from(p);
-                                        pb.pop();
-                                        d.path = pb.to_string_lossy().to_string();
+                                });
+                        });
+
+                        // ---- 名称 ----
+                        ui.horizontal(|ui| {
+                            flabel(ui, "名称");
+                            let cw = 46.0;
+                            let fw = (rest_w(ui) - cw).max(120.0);
+                            let r = text_input(
+                                ui,
+                                "tile_label",
+                                &mut d.label,
+                                fw,
+                                "最多 8 个字，留空自动截取",
+                                TILE_NAME_MAX,
+                            );
+                            if d.focus {
+                                r.request_focus();
+                                d.focus = false;
+                            }
+                            let n = d.label.chars().count();
+                            let p = theme::pal_of(ui);
+                            ui.label(
+                                RichText::new(format!("{n}/{TILE_NAME_MAX}"))
+                                    .size(SMALL)
+                                    .color(p.muted),
+                            );
+                        });
+
+                        // ---- 类型（含该类型的全部字段）----
+                        ui.horizontal(|ui| {
+                            flabel(ui, "类型");
+                            let fw = rest_w(ui);
+                            egui::ComboBox::from_id_salt("md_kind")
+                                .selected_text(["程序", "网站", "命令", "目录"][d.kind.min(3)])
+                                .width(fw)
+                                .show_ui(ui, |ui| {
+                                    for (i, n) in
+                                        ["程序", "网站", "命令", "目录"].iter().enumerate()
+                                    {
+                                        ui.selectable_value(&mut d.kind, i, *n);
                                     }
-                                }
-                            });
+                                });
+                        });
+                        match d.kind {
+                            0 => {
+                                ui.horizontal(|ui| {
+                                    flabel(ui, "程序");
+                                    let fw = (rest_w(ui) - 66.0).max(120.0);
+                                    text_input(
+                                        ui,
+                                        "tile_path",
+                                        &mut d.path,
+                                        fw,
+                                        "C:\\Windows\\notepad.exe 或 .lnk",
+                                        0,
+                                    );
+                                    if ui
+                                        .add_sized(
+                                            [58.0, CTRL_H],
+                                            egui::Button::new(RichText::new("浏览").size(TEXT)),
+                                        )
+                                        .clicked()
+                                    {
+                                        if let Some(p) = platform::open_file_dialog(
+                                            "选择要启动的程序",
+                                            "程序\0*.exe;*.lnk;*.bat;*.cmd\0所有文件\0*.*\0\0",
+                                        ) {
+                                            d.path = p;
+                                        }
+                                    }
+                                });
+                                ui.horizontal(|ui| {
+                                    flabel(ui, "参数");
+                                    let fw = rest_w(ui);
+                                    text_input(ui, "tile_args", &mut d.args, fw, "可留空", 0);
+                                });
+                            }
+                            1 => {
+                                ui.horizontal(|ui| {
+                                    flabel(ui, "网址");
+                                    let fw = rest_w(ui);
+                                    text_input(ui, "tile_url", &mut d.url, fw, "https://", 0);
+                                });
+                            }
+                            2 => {
+                                ui.horizontal(|ui| {
+                                    flabel(ui, "命令");
+                                    let fw = rest_w(ui);
+                                    text_input(
+                                        ui,
+                                        "tile_cmd",
+                                        &mut d.cmd,
+                                        fw,
+                                        "如 shutdown /s /t 0",
+                                        0,
+                                    );
+                                });
+                            }
+                            _ => {
+                                ui.horizontal(|ui| {
+                                    flabel(ui, "目录");
+                                    let fw = (rest_w(ui) - 66.0).max(120.0);
+                                    text_input(ui, "tile_dir", &mut d.path, fw, "D:\\", 0);
+                                    if ui
+                                        .add_sized(
+                                            [58.0, CTRL_H],
+                                            egui::Button::new(RichText::new("浏览").size(TEXT)),
+                                        )
+                                        .clicked()
+                                    {
+                                        if let Some(p) = platform::open_file_dialog(
+                                            "选择目录下的任意文件以确定目录",
+                                            "所有文件\0*.*\0\0",
+                                        ) {
+                                            let mut pb = std::path::PathBuf::from(p);
+                                            pb.pop();
+                                            d.path = pb.to_string_lossy().to_string();
+                                        }
+                                    }
+                                });
+                            }
                         }
+
+                        // ---- 颜色 ----
+                        sub_label(ui, "磁块颜色");
+                        palette::color_rgba(ui, "tile_bg", &mut d.bg);
+                        sub_label(ui, "文字颜色");
+                        // 文字颜色单独一套色板：纯白在第一格，其余色整体后移
+                        palette::color_rgba_with(ui, "tile_fg", &mut d.fg, &palette::TEXT_PRESETS);
+                        hint(ui, "字号、字体、粗体统一在「设置 → 字体」里调整");
+
+                        // ---- 备注 ----
+                        ui.horizontal(|ui| {
+                            flabel(ui, "备注");
+                            let mut show = d.show_remark;
+                            if ui
+                                .checkbox(&mut show, RichText::new("显示").size(TEXT))
+                                .changed()
+                            {
+                                d.show_remark = show;
+                            }
+                            let fw = rest_w(ui);
+                            text_input(
+                                ui,
+                                "tile_remark",
+                                &mut d.remark,
+                                fw,
+                                "鼠标悬停磁块时显示",
+                                40,
+                            );
+                        });
+
+                        ui.add_space(8.0);
+                        hint(ui, "改动会实时反映到主界面；点「保存」保留，点「取消」撤销");
+                    });
+                    ui.add_space(6.0);
+                    let (s, c) = buttons_row(ui);
+                    if s {
+                        res = DlgResult::Save;
                     }
-
-                    // ---- 颜色 ----
-                    sub_label(ui, "磁块颜色");
-                    palette::color_rgba(ui, "tile_bg", &mut d.bg);
-                    sub_label(ui, "文字颜色");
-                    // 文字颜色单独一套色板：纯白在第一格，其余色整体后移
-                    palette::color_rgba_with(
-                        ui,
-                        "tile_fg",
-                        &mut d.fg,
-                        &palette::TEXT_PRESETS,
-                    );
-                    hint(ui, "字号、字体、粗体统一在「设置 → 字体」里调整");
-
-                    // ---- 备注 ----
-                    ui.horizontal(|ui| {
-                        flabel(ui, "备注");
-                        let mut show = d.show_remark;
-                        if ui.checkbox(&mut show, RichText::new("显示").size(TEXT)).changed() {
-                            d.show_remark = show;
-                        }
-                        let fw = rest_w(ui);
-                        text_input(
-                            ui,
-                            "tile_remark",
-                            &mut d.remark,
-                            fw,
-                            "鼠标悬停磁块时显示",
-                            40,
-                        );
-                    });
-
-                    ui.add_space(8.0);
-                    hint(ui, "改动会实时反映到主界面；点「保存」保留，点「取消」撤销");
+                    if c {
+                        res = DlgResult::Cancel;
+                    }
                 });
-                ui.add_space(6.0);
-                let (s, c) = buttons_row(ui);
-                if s {
-                    res = DlgResult::Save;
-                }
-                if c {
-                    res = DlgResult::Cancel;
-                }
-            });
             ctx_menu_overlay(ui);
             if ui.input(|i| i.key_pressed(egui::Key::Escape)) {
                 res = DlgResult::Cancel;
@@ -912,55 +931,55 @@ pub fn group_dialog(ctx: &Context, d: &mut GroupDraft) -> DlgResult {
             egui::CentralPanel::default()
                 .frame(dlg_frame(dark))
                 .show(ui, |ui| {
-                *ui.visuals_mut() = theme::visuals(dark);
-                dlg_scroll_style(ui);
-                // 按钮固定底部，内容区滚动
-                let body_h = (ui.available_height() - BTN_H - 16.0).max(160.0);
-                dlg_body(ui, dark, w, body_h, |ui| {
-                    ui.horizontal(|ui| {
-                        flabel(ui, "名称");
-                        let fw = (rest_w(ui) - 46.0).max(120.0);
-                        let r = text_input(
-                            ui,
-                            "group_name",
-                            &mut d.name,
-                            fw,
-                            "最多 4 个字",
-                            GROUP_NAME_MAX,
-                        );
-                        if d.focus {
-                            r.request_focus();
-                            d.focus = false;
-                        }
-                        let n = d.name.chars().count();
-                        let p = theme::pal_of(ui);
-                        ui.label(
-                            RichText::new(format!("{n}/{GROUP_NAME_MAX}"))
-                                .size(SMALL)
-                                .color(p.muted),
-                        );
+                    *ui.visuals_mut() = theme::visuals(dark);
+                    dlg_scroll_style(ui);
+                    // 按钮固定底部，内容区滚动
+                    let body_h = (ui.available_height() - BTN_H - 16.0).max(160.0);
+                    dlg_body(ui, dark, w, body_h, |ui| {
+                        ui.horizontal(|ui| {
+                            flabel(ui, "名称");
+                            let fw = (rest_w(ui) - 46.0).max(120.0);
+                            let r = text_input(
+                                ui,
+                                "group_name",
+                                &mut d.name,
+                                fw,
+                                "最多 4 个字",
+                                GROUP_NAME_MAX,
+                            );
+                            if d.focus {
+                                r.request_focus();
+                                d.focus = false;
+                            }
+                            let n = d.name.chars().count();
+                            let p = theme::pal_of(ui);
+                            ui.label(
+                                RichText::new(format!("{n}/{GROUP_NAME_MAX}"))
+                                    .size(SMALL)
+                                    .color(p.muted),
+                            );
+                        });
+
+                        ui.add_space(4.0);
+                        sub_label(ui, "标签颜色（底色）");
+                        palette::color_rgba(ui, "group_tagbg", &mut d.tag_bg);
+
+                        ui.add_space(4.0);
+                        sub_label(ui, "文字颜色");
+                        palette::color_rgba(ui, "group_fg", &mut d.fg);
+
+                        ui.add_space(4.0);
+                        hint(ui, "字号与字体在「设置 → 分组标签」里统一调整");
                     });
-
-                    ui.add_space(4.0);
-                    sub_label(ui, "标签颜色（底色）");
-                    palette::color_rgba(ui, "group_tagbg", &mut d.tag_bg);
-
-                    ui.add_space(4.0);
-                    sub_label(ui, "文字颜色");
-                    palette::color_rgba(ui, "group_fg", &mut d.fg);
-
-                    ui.add_space(4.0);
-                    hint(ui, "字号与字体在「设置 → 分组标签」里统一调整");
+                    ui.add_space(6.0);
+                    let (s, c) = buttons_row(ui);
+                    if s {
+                        res = DlgResult::Save;
+                    }
+                    if c {
+                        res = DlgResult::Cancel;
+                    }
                 });
-                ui.add_space(6.0);
-                let (s, c) = buttons_row(ui);
-                if s {
-                    res = DlgResult::Save;
-                }
-                if c {
-                    res = DlgResult::Cancel;
-                }
-            });
             ctx_menu_overlay(ui);
             if ui.input(|i| i.key_pressed(egui::Key::Escape)) {
                 res = DlgResult::Cancel;
@@ -1005,284 +1024,298 @@ pub fn settings(ctx: &Context, cfg: &mut Config, tx: &Sender<TrayCmd>) -> Settin
             egui::CentralPanel::default()
                 .frame(dlg_frame(dark))
                 .show(ui, |ui| {
-                *ui.visuals_mut() = theme::visuals(dark);
-                dlg_scroll_style(ui);
-                // 底部按钮条固定，内容区自己滚动
-                let body_h = (ui.available_height() - BTN_H - 16.0).max(180.0);
-                dlg_body(ui, dark, w, body_h, |ui| {
-
-                    // ---- 外观 ----
-                    section(ui, "外观");
-                    ui.horizontal(|ui| {
-                        flabel(ui, "主题");
-                        ui.selectable_value(&mut cfg.theme, AppTheme::Dark, "深色");
-                        ui.selectable_value(&mut cfg.theme, AppTheme::Light, "浅色");
-                    });
-                    hint(ui, "也可以点主界面右上角、齿轮左边那个按钮一键切换");
-
-                    // ---- 布局 ----
-                    section(ui, "布局");
-                    ui.horizontal(|ui| {
-                        flabel(ui, "方向");
-                        ui.selectable_value(&mut cfg.layout, Layout::Vertical, "竖版");
-                        ui.selectable_value(&mut cfg.layout, Layout::Horizontal, "横版");
-                    });
-                    let mut cols = cfg.cols as u32;
-                    if stepper_u32(ui, "列数", &mut cols, 1, 12, 1, "列") {
-                        cfg.cols = cols as usize;
-                    }
-                    let mut rows = cfg.rows as u32;
-                    if stepper_u32(ui, "行数", &mut rows, 1, 30, 1, "行") {
-                        cfg.rows = rows as usize;
-                    }
-
-                    // ---- 磁块 ----
-                    section(ui, "磁块");
-                    sub_label(ui, "磁块尺寸");
-                    let near = |a: f32, b: f32| (a - b).abs() < 0.6;
-                    let is_big = !cfg.tile_custom && near(cfg.tile_w, 120.0) && near(cfg.tile_h, 120.0);
-                    let is_small = !cfg.tile_custom && near(cfg.tile_w, 80.0) && near(cfg.tile_h, 80.0);
-                    let is_card = !cfg.tile_custom && near(cfg.tile_w, 120.0) && near(cfg.tile_h, 60.0);
-                    ui.horizontal(|ui| {
-                        if ui.selectable_label(is_big, "大 120×120").clicked() {
-                            cfg.tile_w = 120.0;
-                            cfg.tile_h = 120.0;
-                            cfg.tile_custom = false;
-                        }
-                        if ui.selectable_label(is_small, "小 80×80").clicked() {
-                            cfg.tile_w = 80.0;
-                            cfg.tile_h = 80.0;
-                            cfg.tile_custom = false;
-                        }
-                        if ui.selectable_label(is_card, "卡片 120×60").clicked() {
-                            cfg.tile_w = 120.0;
-                            cfg.tile_h = 60.0;
-                            cfg.tile_custom = false;
-                        }
-                        if ui.selectable_label(cfg.tile_custom, "自定义").clicked() {
-                            cfg.tile_custom = true;
-                        }
-                    });
-                    if cfg.tile_custom {
-                        stepper(ui, "磁块宽", &mut cfg.tile_w, 48.0, 220.0, 2.0, "px");
-                        stepper(ui, "磁块高", &mut cfg.tile_h, 36.0, 220.0, 2.0, "px");
-                    }
-                    ui.horizontal(|ui| {
-                        // 圆角：步进 + 实时预览块（窄窗里预览块缩到 44×32，宽度从步进行预留）
-                        let _ = stepper_r(
-                            ui,
-                            "圆角",
-                            &mut cfg.tile_radius,
-                            0.0,
-                            60.0,
-                            1.0,
-                            "px",
-                            52.0,
-                        );
-                        let (pr, _) =
-                            ui.allocate_exact_size(egui::vec2(44.0, 32.0), egui::Sense::hover());
-                        let rad = cfg
-                            .tile_radius
-                            .clamp(0.0, pr.height().min(pr.width()) * 0.5);
-                        ui.painter()
-                            .rect_filled(pr, rad, Color32::from_rgb(70, 120, 200));
-                        ui.painter().rect_stroke(
-                            pr,
-                            rad,
-                            egui::Stroke::new(1.0, Color32::from_white_alpha(90)),
-                            egui::StrokeKind::Inside,
-                        );
-                    });
-                    stepper_u8(ui, "整块不透明度", &mut cfg.tile_alpha, 30, 255, 5, "");
-                    stepper(ui, "磁块间距", &mut cfg.tile_gap, 0.0, 40.0, 1.0, "px");
-                    stepper(ui, "左右边距", &mut cfg.panel_pad, 0.0, 40.0, 1.0, "px");
-                    ui.label(
-                        RichText::new("左边距从分组标签条算起，右边距到最右一列磁块，两边一起变")
-                            .size(SMALL)
-                            .color(theme::pal_of(ui).muted),
-                    );
-                    sub_label(ui, "磁块悬停动效");
-                    ui.horizontal(|ui| {
-                        use crate::config::HoverFx;
-                        ui.selectable_value(&mut cfg.hover_fx, HoverFx::None, "无");
-                        ui.selectable_value(&mut cfg.hover_fx, HoverFx::Light, "轻量");
-                        ui.selectable_value(&mut cfg.hover_fx, HoverFx::Deep, "立体加深");
-                    });
-                    ui.label(
-                        RichText::new("轻量＝上浮+微放大+投影；立体加深＝再加侧壁、描边发光、影子视差")
-                            .size(SMALL)
-                            .color(theme::pal_of(ui).muted),
-                    );
-
-                    // ---- 壁纸 ----
-                    section(ui, "壁纸");
-                    ui.horizontal(|ui| {
-                        ui.selectable_value(&mut cfg.bg_mode, crate::config::BgMode::Color, "纯色");
-                        ui.selectable_value(&mut cfg.bg_mode, crate::config::BgMode::Image, "图片");
-                    });
-                    if cfg.bg_mode == crate::config::BgMode::Color {
-                        sub_label(ui, "背景色（墨绿 / 灰冷色系，第二行掺一排暖色）");
-                        palette::color_rgb_with(
-                            ui,
-                            "bg_solid",
-                            &mut cfg.bg_color,
-                            &palette::BG_PRESETS,
-                        );
-                    } else {
+                    *ui.visuals_mut() = theme::visuals(dark);
+                    dlg_scroll_style(ui);
+                    // 底部按钮条固定，内容区自己滚动
+                    let body_h = (ui.available_height() - BTN_H - 16.0).max(180.0);
+                    dlg_body(ui, dark, w, body_h, |ui| {
+                        // ---- 外观 ----
+                        section(ui, "外观");
                         ui.horizontal(|ui| {
-                            if ui.button("更换壁纸").clicked() {
-                                if let Some(p) = platform::open_file_dialog(
-                                    "选择壁纸图片",
-                                    "图片\0*.png;*.jpg;*.jpeg;*.bmp;*.webp\0所有文件\0*.*\0\0",
-                                ) {
-                                    cfg.bg_image = p;
-                                }
-                            }
-                            let short = if cfg.bg_image.is_empty() {
-                                "（未选择）".to_string()
-                            } else {
-                                std::path::Path::new(&cfg.bg_image)
-                                    .file_name()
-                                    .map(|s| s.to_string_lossy().to_string())
-                                    .unwrap_or_else(|| cfg.bg_image.clone())
-                            };
-                            ui.label(RichText::new(short).size(SMALL).color(theme::pal_of(ui).text2));
+                            flabel(ui, "主题");
+                            ui.selectable_value(&mut cfg.theme, AppTheme::Dark, "深色");
+                            ui.selectable_value(&mut cfg.theme, AppTheme::Light, "浅色");
                         });
-                        stepper_u8(ui, "遮罩浓度", &mut cfg.bg_mask, 0, 230, 5, "");
-                        stepper(ui, "模糊度", &mut cfg.bg_blur, 0.0, 30.0, 1.0, "");
-                    }
-                    // 透明度：纯色和壁纸两种模式都生效，0 = 全透明、100 = 不透明
-                    stepper_u8(ui, "背景透明度", &mut cfg.bg_transparency, 0, 100, 5, "%");
-                    sub_label(ui, "0 = 全透明，100 = 不透明（默认 100）");
+                        hint(ui, "也可以点主界面右上角、齿轮左边那个按钮一键切换");
 
-                    // ---- 字体 ----
-                    section(ui, "字体（全部磁块统一）");
-                    ui.horizontal(|ui| {
-                        ui.checkbox(&mut cfg.font_bold, "粗体");
-                        ui.checkbox(&mut cfg.font_shadow, "字体阴影");
-                    });
-                    stepper(ui, "字号", &mut cfg.font_size, 8.0, 50.0, 1.0, "");
-                    ui.horizontal(|ui| {
-                        flabel(ui, "字体");
-                        let fw = rest_w(ui);
-                        egui::ComboBox::from_id_salt("md_gfont")
-                            .selected_text(font_label(&cfg.font_family))
-                            .width(fw)
-                            .show_ui(ui, |ui| {
-                                for (k, l, _) in FONT_LIST.iter() {
-                                    ui.selectable_value(&mut cfg.font_family, (*k).to_string(), *l);
+                        // ---- 布局 ----
+                        section(ui, "布局");
+                        ui.horizontal(|ui| {
+                            flabel(ui, "方向");
+                            ui.selectable_value(&mut cfg.layout, Layout::Vertical, "竖版");
+                            ui.selectable_value(&mut cfg.layout, Layout::Horizontal, "横版");
+                        });
+                        let mut cols = cfg.cols as u32;
+                        if stepper_u32(ui, "列数", &mut cols, 1, 12, 1, "列") {
+                            cfg.cols = cols as usize;
+                        }
+                        let mut rows = cfg.rows as u32;
+                        if stepper_u32(ui, "行数", &mut rows, 1, 30, 1, "行") {
+                            cfg.rows = rows as usize;
+                        }
+
+                        // ---- 磁块 ----
+                        section(ui, "磁块");
+                        sub_label(ui, "磁块尺寸");
+                        let near = |a: f32, b: f32| (a - b).abs() < 0.6;
+                        let is_big =
+                            !cfg.tile_custom && near(cfg.tile_w, 120.0) && near(cfg.tile_h, 120.0);
+                        let is_small =
+                            !cfg.tile_custom && near(cfg.tile_w, 80.0) && near(cfg.tile_h, 80.0);
+                        let is_card =
+                            !cfg.tile_custom && near(cfg.tile_w, 120.0) && near(cfg.tile_h, 60.0);
+                        ui.horizontal(|ui| {
+                            if ui.selectable_label(is_big, "大 120×120").clicked() {
+                                cfg.tile_w = 120.0;
+                                cfg.tile_h = 120.0;
+                                cfg.tile_custom = false;
+                            }
+                            if ui.selectable_label(is_small, "小 80×80").clicked() {
+                                cfg.tile_w = 80.0;
+                                cfg.tile_h = 80.0;
+                                cfg.tile_custom = false;
+                            }
+                            if ui.selectable_label(is_card, "卡片 120×60").clicked() {
+                                cfg.tile_w = 120.0;
+                                cfg.tile_h = 60.0;
+                                cfg.tile_custom = false;
+                            }
+                            if ui.selectable_label(cfg.tile_custom, "自定义").clicked() {
+                                cfg.tile_custom = true;
+                            }
+                        });
+                        if cfg.tile_custom {
+                            stepper(ui, "磁块宽", &mut cfg.tile_w, 48.0, 220.0, 2.0, "px");
+                            stepper(ui, "磁块高", &mut cfg.tile_h, 36.0, 220.0, 2.0, "px");
+                        }
+                        ui.horizontal(|ui| {
+                            // 圆角：步进 + 实时预览块（窄窗里预览块缩到 44×32，宽度从步进行预留）
+                            let _ = stepper_r(
+                                ui,
+                                "圆角",
+                                &mut cfg.tile_radius,
+                                0.0,
+                                60.0,
+                                1.0,
+                                "px",
+                                52.0,
+                            );
+                            let (pr, _) = ui
+                                .allocate_exact_size(egui::vec2(44.0, 32.0), egui::Sense::hover());
+                            let rad = cfg
+                                .tile_radius
+                                .clamp(0.0, pr.height().min(pr.width()) * 0.5);
+                            ui.painter()
+                                .rect_filled(pr, rad, Color32::from_rgb(70, 120, 200));
+                            ui.painter().rect_stroke(
+                                pr,
+                                rad,
+                                egui::Stroke::new(1.0, Color32::from_white_alpha(90)),
+                                egui::StrokeKind::Inside,
+                            );
+                        });
+                        stepper_u8(ui, "整块不透明度", &mut cfg.tile_alpha, 30, 255, 5, "");
+                        stepper(ui, "磁块间距", &mut cfg.tile_gap, 0.0, 40.0, 1.0, "px");
+                        stepper(ui, "左右边距", &mut cfg.panel_pad, 0.0, 40.0, 1.0, "px");
+                        ui.label(
+                            RichText::new(
+                                "左边距从分组标签条算起，右边距到最右一列磁块，两边一起变",
+                            )
+                            .size(SMALL)
+                            .color(theme::pal_of(ui).muted),
+                        );
+                        sub_label(ui, "磁块悬停动效");
+                        ui.horizontal(|ui| {
+                            use crate::config::HoverFx;
+                            ui.selectable_value(&mut cfg.hover_fx, HoverFx::None, "无");
+                            ui.selectable_value(&mut cfg.hover_fx, HoverFx::Light, "轻量");
+                            ui.selectable_value(&mut cfg.hover_fx, HoverFx::Deep, "立体加深");
+                        });
+                        ui.label(
+                            RichText::new(
+                                "轻量＝上浮+微放大+投影；立体加深＝再加侧壁、描边发光、影子视差",
+                            )
+                            .size(SMALL)
+                            .color(theme::pal_of(ui).muted),
+                        );
+
+                        // ---- 壁纸 ----
+                        section(ui, "壁纸");
+                        ui.horizontal(|ui| {
+                            ui.selectable_value(
+                                &mut cfg.bg_mode,
+                                crate::config::BgMode::Color,
+                                "纯色",
+                            );
+                            ui.selectable_value(
+                                &mut cfg.bg_mode,
+                                crate::config::BgMode::Image,
+                                "图片",
+                            );
+                        });
+                        if cfg.bg_mode == crate::config::BgMode::Color {
+                            sub_label(ui, "背景色（墨绿 / 灰冷色系，第二行掺一排暖色）");
+                            palette::color_rgb_with(
+                                ui,
+                                "bg_solid",
+                                &mut cfg.bg_color,
+                                &palette::BG_PRESETS,
+                            );
+                        } else {
+                            ui.horizontal(|ui| {
+                                if ui.button("更换壁纸").clicked() {
+                                    if let Some(p) = platform::open_file_dialog(
+                                        "选择壁纸图片",
+                                        "图片\0*.png;*.jpg;*.jpeg;*.bmp;*.webp\0所有文件\0*.*\0\0",
+                                    ) {
+                                        cfg.bg_image = p;
+                                    }
                                 }
+                                let short = if cfg.bg_image.is_empty() {
+                                    "（未选择）".to_string()
+                                } else {
+                                    std::path::Path::new(&cfg.bg_image)
+                                        .file_name()
+                                        .map(|s| s.to_string_lossy().to_string())
+                                        .unwrap_or_else(|| cfg.bg_image.clone())
+                                };
+                                ui.label(
+                                    RichText::new(short)
+                                        .size(SMALL)
+                                        .color(theme::pal_of(ui).text2),
+                                );
                             });
-                    });
+                            stepper_u8(ui, "遮罩浓度", &mut cfg.bg_mask, 0, 230, 5, "");
+                            stepper(ui, "模糊度", &mut cfg.bg_blur, 0.0, 30.0, 1.0, "");
+                        }
+                        // 透明度：纯色和壁纸两种模式都生效，0 = 全透明、100 = 不透明
+                        stepper_u8(ui, "背景透明度", &mut cfg.bg_transparency, 0, 100, 5, "%");
+                        sub_label(ui, "0 = 全透明，100 = 不透明（默认 100）");
 
-                    // ---- 分组标签 ----
-                    section(ui, "分组标签");
-                    stepper(
-                        ui,
-                        "标签字号",
-                        &mut cfg.group_font_size,
-                        8.0,
-                        50.0,
-                        1.0,
-                        "",
-                    );
-                    ui.horizontal(|ui| {
-                        flabel(ui, "标签字体");
-                        let fw = rest_w(ui);
-                        egui::ComboBox::from_id_salt("md_groupfont")
-                            .selected_text(font_label(&cfg.group_font_family))
-                            .width(fw)
-                            .show_ui(ui, |ui| {
-                                for (k, l, _) in FONT_LIST.iter() {
-                                    ui.selectable_value(
-                                        &mut cfg.group_font_family,
-                                        (*k).to_string(),
-                                        *l,
-                                    );
-                                }
-                            });
-                    });
+                        // ---- 字体 ----
+                        section(ui, "字体（全部磁块统一）");
+                        ui.horizontal(|ui| {
+                            ui.checkbox(&mut cfg.font_bold, "粗体");
+                            ui.checkbox(&mut cfg.font_shadow, "字体阴影");
+                        });
+                        stepper(ui, "字号", &mut cfg.font_size, 8.0, 50.0, 1.0, "");
+                        ui.horizontal(|ui| {
+                            flabel(ui, "字体");
+                            let fw = rest_w(ui);
+                            egui::ComboBox::from_id_salt("md_gfont")
+                                .selected_text(font_label(&cfg.font_family))
+                                .width(fw)
+                                .show_ui(ui, |ui| {
+                                    for (k, l, _) in FONT_LIST.iter() {
+                                        ui.selectable_value(
+                                            &mut cfg.font_family,
+                                            (*k).to_string(),
+                                            *l,
+                                        );
+                                    }
+                                });
+                        });
 
-                    // ---- 快捷键 ----
-                    section(ui, "快捷键");
-                    ui.horizontal(|ui| {
-                        flabel(ui, "显示/隐藏");
-                        let fw = rest_w(ui);
-                        text_input(
-                            ui,
-                            "hotkey_toggle",
-                            &mut cfg.hotkey_toggle,
-                            fw,
-                            "如 Ctrl+Alt+M",
-                            0,
+                        // ---- 分组标签 ----
+                        section(ui, "分组标签");
+                        stepper(ui, "标签字号", &mut cfg.group_font_size, 8.0, 50.0, 1.0, "");
+                        ui.horizontal(|ui| {
+                            flabel(ui, "标签字体");
+                            let fw = rest_w(ui);
+                            egui::ComboBox::from_id_salt("md_groupfont")
+                                .selected_text(font_label(&cfg.group_font_family))
+                                .width(fw)
+                                .show_ui(ui, |ui| {
+                                    for (k, l, _) in FONT_LIST.iter() {
+                                        ui.selectable_value(
+                                            &mut cfg.group_font_family,
+                                            (*k).to_string(),
+                                            *l,
+                                        );
+                                    }
+                                });
+                        });
+
+                        // ---- 快捷键 ----
+                        section(ui, "快捷键");
+                        ui.horizontal(|ui| {
+                            flabel(ui, "显示/隐藏");
+                            let fw = rest_w(ui);
+                            text_input(
+                                ui,
+                                "hotkey_toggle",
+                                &mut cfg.hotkey_toggle,
+                                fw,
+                                "如 Ctrl+Alt+M",
+                                0,
+                            );
+                        });
+                        ui.horizontal(|ui| {
+                            flabel(ui, "截图");
+                            let fw = rest_w(ui);
+                            text_input(
+                                ui,
+                                "hotkey_shot",
+                                &mut cfg.hotkey_shot,
+                                fw,
+                                "如 Ctrl+Alt+S",
+                                0,
+                            );
+                        });
+                        ui.checkbox(&mut cfg.edge_hide, "贴边后自动隐藏（留细条抓手）");
+                        let warn = conflict_text(&cfg.hotkey_toggle, &cfg.hotkey_shot);
+                        if !warn.is_empty() {
+                            ui.colored_label(Color32::from_rgb(240, 180, 60), warn);
+                        }
+
+                        // ---- 其他 ----
+                        section(ui, "其他");
+                        let mut auto = cfg.autostart;
+                        if ui.checkbox(&mut auto, "开机自动启动").changed() {
+                            cfg.autostart = auto;
+                            platform::set_autostart(auto);
+                        }
+                        ui.horizontal(|ui| {
+                            flabel(ui, "截图目录");
+                            let fw = rest_w(ui);
+                            text_input(
+                                ui,
+                                "shot_dir",
+                                &mut cfg.shot_save_dir,
+                                fw,
+                                "留空则用图片目录",
+                                0,
+                            );
+                        });
+
+                        ui.add_space(12.0);
+                        hint(ui, "以上调节会实时作用到主界面；「关闭」将放弃未保存的改动");
+                        ui.add_space(6.0);
+                        let p = theme::pal_of(ui);
+                        ui.label(
+                            RichText::new(format!(
+                                "配置文件：{}",
+                                Config::config_path().to_string_lossy()
+                            ))
+                            .size(SMALL)
+                            .color(p.muted),
                         );
                     });
-                    ui.horizontal(|ui| {
-                        flabel(ui, "截图");
-                        let fw = rest_w(ui);
-                        text_input(
-                            ui,
-                            "hotkey_shot",
-                            &mut cfg.hotkey_shot,
-                            fw,
-                            "如 Ctrl+Alt+S",
-                            0,
-                        );
-                    });
-                    ui.checkbox(&mut cfg.edge_hide, "贴边后自动隐藏（留细条抓手）");
-                    let warn = conflict_text(&cfg.hotkey_toggle, &cfg.hotkey_shot);
-                    if !warn.is_empty() {
-                        ui.colored_label(Color32::from_rgb(240, 180, 60), warn);
-                    }
-
-                    // ---- 其他 ----
-                    section(ui, "其他");
-                    let mut auto = cfg.autostart;
-                    if ui.checkbox(&mut auto, "开机自动启动").changed() {
-                        cfg.autostart = auto;
-                        platform::set_autostart(auto);
-                    }
-                    ui.horizontal(|ui| {
-                        flabel(ui, "截图目录");
-                        let fw = rest_w(ui);
-                        text_input(
-                            ui,
-                            "shot_dir",
-                            &mut cfg.shot_save_dir,
-                            fw,
-                            "留空则用图片目录",
-                            0,
-                        );
-                    });
-
-                    ui.add_space(12.0);
-                    hint(ui, "以上调节会实时作用到主界面；「关闭」将放弃未保存的改动");
+                    // 底部按钮条固定，不随内容滚走；两个按钮同宽居中
                     ui.add_space(6.0);
-                    let p = theme::pal_of(ui);
-                    ui.label(
-                        RichText::new(format!(
-                            "配置文件：{}",
-                            Config::config_path().to_string_lossy()
-                        ))
-                        .size(SMALL)
-                        .color(p.muted),
-                    );
+                    let total = BTN_W * 2.0 + 10.0;
+                    let pad = ((ui.available_width() - total) * 0.5).max(0.0);
+                    ui.horizontal(|ui| {
+                        ui.add_space(pad);
+                        if btn_primary(ui, "保存并应用") {
+                            out = SettingsOut::Save;
+                        }
+                        ui.add_space(10.0);
+                        if btn_plain(ui, "关闭") {
+                            out = SettingsOut::Close;
+                        }
+                    });
                 });
-                // 底部按钮条固定，不随内容滚走；两个按钮同宽居中
-                ui.add_space(6.0);
-                let total = BTN_W * 2.0 + 10.0;
-                let pad = ((ui.available_width() - total) * 0.5).max(0.0);
-                ui.horizontal(|ui| {
-                    ui.add_space(pad);
-                    if btn_primary(ui, "保存并应用") {
-                        out = SettingsOut::Save;
-                    }
-                    ui.add_space(10.0);
-                    if btn_plain(ui, "关闭") {
-                        out = SettingsOut::Close;
-                    }
-                });
-            });
             ctx_menu_overlay(ui);
             if ui.input(|i| i.key_pressed(egui::Key::Escape)) {
                 out = SettingsOut::Close;

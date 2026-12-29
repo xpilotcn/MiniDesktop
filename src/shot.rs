@@ -129,8 +129,12 @@ impl Shot {
 
     /// 本地点 -> 原图像素
     fn to_px(&self, p: Pos2) -> (usize, usize) {
-        let x = (p.x * self.scale).round().clamp(0.0, self.img_size[0] as f32 - 1.0) as usize;
-        let y = (p.y * self.scale).round().clamp(0.0, self.img_size[1] as f32 - 1.0) as usize;
+        let x = (p.x * self.scale)
+            .round()
+            .clamp(0.0, self.img_size[0] as f32 - 1.0) as usize;
+        let y = (p.y * self.scale)
+            .round()
+            .clamp(0.0, self.img_size[1] as f32 - 1.0) as usize;
         (x, y)
     }
 
@@ -226,10 +230,7 @@ impl Shot {
         let bar_h = 42.0f32;
         let (mut bar_x, mut bar_y) = match self.sel {
             Some(s) => (s.max.x - bar_w + 8.0, s.max.y + 8.0),
-            None => (
-                mon.center().x - bar_w * 0.5,
-                mon.max.y - bar_h - 14.0,
-            ),
+            None => (mon.center().x - bar_w * 0.5, mon.max.y - bar_h - 14.0),
         };
         if bar_y + bar_h > mon.max.y - 8.0 {
             bar_y = match self.sel {
@@ -237,8 +238,14 @@ impl Shot {
                 None => (cy - vy) as f32 / self.scale - bar_h - 34.0,
             };
         }
-        bar_x = bar_x.clamp(mon.min.x + 8.0, (mon.max.x - bar_w - 8.0).max(mon.min.x + 8.0));
-        bar_y = bar_y.clamp(mon.min.y + 8.0, (mon.max.y - bar_h - 8.0).max(mon.min.y + 8.0));
+        bar_x = bar_x.clamp(
+            mon.min.x + 8.0,
+            (mon.max.x - bar_w - 8.0).max(mon.min.x + 8.0),
+        );
+        bar_y = bar_y.clamp(
+            mon.min.y + 8.0,
+            (mon.max.y - bar_h - 8.0).max(mon.min.y + 8.0),
+        );
         let bar_rect = Rect::from_min_size(Pos2::new(bar_x, bar_y), Vec2::new(bar_w, bar_h));
 
         // 交互层：避开工具条，保证工具栏按钮能收到点击
@@ -261,10 +268,7 @@ impl Shot {
                     let hit = platform::window_at(cx, cy);
                     if let Some((wx, wy, ww, wh)) = hit {
                         let r = Rect::from_min_size(
-                            Pos2::new(
-                                (wx - vx) as f32 / self.scale,
-                                (wy - vy) as f32 / self.scale,
-                            ),
+                            Pos2::new((wx - vx) as f32 / self.scale, (wy - vy) as f32 / self.scale),
                             Vec2::new(ww as f32 / self.scale, wh as f32 / self.scale),
                         )
                         .intersect(full);
@@ -449,54 +453,56 @@ impl Shot {
                             }
                             ui.separator();
                         } else {
-                        for t in [
-                            Tool::Rect,
-                            Tool::Ellipse,
-                            Tool::Arrow,
-                            Tool::Line,
-                            Tool::Pen,
-                            Tool::Text,
-                            Tool::Mosaic,
-                        ] {
-                            let on = self.tool == t;
-                            if ui.selectable_label(on, t.name()).clicked() {
-                                self.tool = t;
+                            for t in [
+                                Tool::Rect,
+                                Tool::Ellipse,
+                                Tool::Arrow,
+                                Tool::Line,
+                                Tool::Pen,
+                                Tool::Text,
+                                Tool::Mosaic,
+                            ] {
+                                let on = self.tool == t;
+                                if ui.selectable_label(on, t.name()).clicked() {
+                                    self.tool = t;
+                                }
                             }
-                        }
-                        ui.separator();
-                        for c in [
-                            Color32::from_rgb(255, 60, 60),
-                            Color32::from_rgb(255, 200, 0),
-                            Color32::from_rgb(60, 180, 90),
-                            Color32::from_rgb(60, 140, 255),
-                            Color32::WHITE,
-                        ] {
-                            let (rect, r) =
-                                ui.allocate_exact_size(Vec2::splat(18.0), Sense::click());
-                            ui.painter().rect_filled(rect, 4.0, c);
-                            if self.color == c {
-                                ui.painter().rect_stroke(
-                                    rect,
-                                    4.0,
-                                    Stroke::new(2.0, Color32::from_rgb(80, 180, 255)),
-                                    StrokeKind::Outside,
-                                );
+                            ui.separator();
+                            for c in [
+                                Color32::from_rgb(255, 60, 60),
+                                Color32::from_rgb(255, 200, 0),
+                                Color32::from_rgb(60, 180, 90),
+                                Color32::from_rgb(60, 140, 255),
+                                Color32::WHITE,
+                            ] {
+                                let (rect, r) =
+                                    ui.allocate_exact_size(Vec2::splat(18.0), Sense::click());
+                                ui.painter().rect_filled(rect, 4.0, c);
+                                if self.color == c {
+                                    ui.painter().rect_stroke(
+                                        rect,
+                                        4.0,
+                                        Stroke::new(2.0, Color32::from_rgb(80, 180, 255)),
+                                        StrokeKind::Outside,
+                                    );
+                                }
+                                if r.clicked() {
+                                    self.color = c;
+                                }
                             }
-                            if r.clicked() {
-                                self.color = c;
+                            ui.add(
+                                egui::Slider::new(&mut self.width, 1.0..=12.0).show_value(false),
+                            );
+                            ui.separator();
+                            if ui.button("复制").clicked() {
+                                out = ShotAction::Copy(sel.unwrap_or(full));
                             }
-                        }
-                        ui.add(egui::Slider::new(&mut self.width, 1.0..=12.0).show_value(false));
-                        ui.separator();
-                        if ui.button("复制").clicked() {
-                            out = ShotAction::Copy(sel.unwrap_or(full));
-                        }
-                        if ui.button("保存…").clicked() {
-                            out = ShotAction::Save(sel.unwrap_or(full));
-                        }
-                        if ui.button("取消").clicked() {
-                            out = ShotAction::Copy(Rect::NOTHING);
-                        }
+                            if ui.button("保存…").clicked() {
+                                out = ShotAction::Save(sel.unwrap_or(full));
+                            }
+                            if ui.button("取消").clicked() {
+                                out = ShotAction::Copy(Rect::NOTHING);
+                            }
                         }
                     });
                 });
@@ -544,7 +550,12 @@ impl Shot {
         let to = a.pts.last().copied().unwrap_or(from);
         match a.tool {
             Tool::Rect => {
-                p.rect_stroke(Rect::from_two_pos(from, to), 0.0, stroke, StrokeKind::Middle);
+                p.rect_stroke(
+                    Rect::from_two_pos(from, to),
+                    0.0,
+                    stroke,
+                    StrokeKind::Middle,
+                );
             }
             Tool::Ellipse => {
                 let r = Rect::from_two_pos(from, to);

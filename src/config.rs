@@ -612,8 +612,18 @@ impl Config {
     /// 按当前全局默认值造一个新的空磁贴
     pub fn new_tile(&self) -> Tile {
         Tile {
-            bg: [self.tile_color[0], self.tile_color[1], self.tile_color[2], 255],
-            fg: [self.font_color[0], self.font_color[1], self.font_color[2], 255],
+            bg: [
+                self.tile_color[0],
+                self.tile_color[1],
+                self.tile_color[2],
+                255,
+            ],
+            fg: [
+                self.font_color[0],
+                self.font_color[1],
+                self.font_color[2],
+                255,
+            ],
             font: self.font_family.clone(),
             ..Tile::default()
         }
@@ -673,9 +683,7 @@ impl Config {
 
     /// 一屏最多显示的行数：内容行数、设定行数、10 行上限三者取小（超出就出滚动条）
     pub fn view_rows(&self) -> usize {
-        self.grid_rows()
-            .min(self.rows.max(1))
-            .min(GRID_MAX_ROWS)
+        self.grid_rows().min(self.rows.max(1)).min(GRID_MAX_ROWS)
     }
 
     /// 一屏最多显示的列数
@@ -734,13 +742,19 @@ impl Config {
             // 竖版：pad | 标签条 | MID | 磁块 | pad；竖向：标题 24 + pad + 内容
             Layout::Vertical => (
                 pad * 2.0 + strip_w + mid + grid_w + bar,
-                grid_h.max(self.strip_stack_h()) + pad + TITLE_H + VPAD * 3.0
+                grid_h.max(self.strip_stack_h())
+                    + pad
+                    + TITLE_H
+                    + VPAD * 3.0
                     + if self.need_hbar() { GRID_BAR } else { 0.0 },
             ),
             // 横版：标签条已经和设置/关闭按钮同处标题行，不再单独占一行高度
             Layout::Horizontal => (
                 grid_w.max(self.strip_stack_w()) + pad * 2.0 + bar,
-                grid_h + pad + TITLE_H.max(strip_h) + VPAD * 3.0
+                grid_h
+                    + pad
+                    + TITLE_H.max(strip_h)
+                    + VPAD * 3.0
                     + if self.need_vbar() { GRID_BAR } else { 0.0 },
             ),
         }

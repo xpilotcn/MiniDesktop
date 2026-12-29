@@ -18,14 +18,14 @@ pub const fn pal_w() -> f32 {
 /// 磁块 / 文字常用的 31 个预设色（4 行 × 8 格里的前 31 格）
 pub const PRESETS: [[u8; 3]; 31] = [
     // 第一行：红 → 青蓝
-    [244, 67, 54],   // 红
-    [255, 112, 67],  // 橙
-    [255, 160, 0],   // 琥珀
-    [255, 193, 7],   // 黄
-    [139, 195, 74],  // 草绿
-    [67, 160, 71],   // 绿
-    [38, 166, 154],  // 青
-    [0, 172, 193],   // 青蓝
+    [244, 67, 54],  // 红
+    [255, 112, 67], // 橙
+    [255, 160, 0],  // 琥珀
+    [255, 193, 7],  // 黄
+    [139, 195, 74], // 草绿
+    [67, 160, 71],  // 绿
+    [38, 166, 154], // 青
+    [0, 172, 193],  // 青蓝
     // 第二行：蓝 → 蓝灰
     [66, 165, 245],  // 蓝
     [92, 107, 192],  // 靛
@@ -93,14 +93,14 @@ pub const TEXT_PRESETS: [[u8; 3]; 31] = [
 /// 纯色背景用的取色板：偏墨绿 / 灰 / 冷色系，第二行掺一排暖色
 pub const BG_PRESETS: [[u8; 3]; 31] = [
     // 第一行：墨黑绿 → 亮青灰（冷色，明度逐级拉开）
-    [10, 20, 18],    // 墨黑绿
-    [20, 40, 34],    // 深墨绿
-    [30, 58, 48],    // 墨绿
-    [44, 74, 60],    // 松绿
-    [58, 92, 76],    // 灰绿
-    [40, 72, 74],    // 深青灰
-    [56, 90, 96],    // 青灰
-    [74, 108, 112],  // 亮青灰
+    [10, 20, 18],   // 墨黑绿
+    [20, 40, 34],   // 深墨绿
+    [30, 58, 48],   // 墨绿
+    [44, 74, 60],   // 松绿
+    [58, 92, 76],   // 灰绿
+    [40, 72, 74],   // 深青灰
+    [56, 90, 96],   // 青灰
+    [74, 108, 112], // 亮青灰
     // 第二行：一小排暖色 + 石墨到中灰
     [120, 56, 44],   // 砖红
     [133, 78, 52],   // 赤陶
@@ -161,12 +161,7 @@ pub fn color_rgba(ui: &mut Ui, id: &str, color: &mut [u8; 4]) -> bool {
 }
 
 /// 主控件 + 指定调色板（背景色用冷色系，磁块用常用色）
-pub fn color_rgba_with(
-    ui: &mut Ui,
-    id: &str,
-    color: &mut [u8; 4],
-    presets: &[[u8; 3]],
-) -> bool {
+pub fn color_rgba_with(ui: &mut Ui, id: &str, color: &mut [u8; 4], presets: &[[u8; 3]]) -> bool {
     let mut changed = false;
     let pid = ui.id().with(("pal", id));
     let mut open_custom: bool = ui.data(|d| d.get_temp(pid).unwrap_or(false));
@@ -180,7 +175,8 @@ pub fn color_rgba_with(
     let cell = CELL;
     let indent = crate::theme::LABEL_W + ui.spacing().item_spacing.x;
     let total_h = rows as f32 * cell + (rows as f32 - 1.0) * SPACE;
-    let (row_rect, _) = ui.allocate_exact_size(Vec2::new(indent + pal_w(), total_h), Sense::hover());
+    let (row_rect, _) =
+        ui.allocate_exact_size(Vec2::new(indent + pal_w(), total_h), Sense::hover());
     let base = Pos2::new(row_rect.min.x + indent, row_rect.min.y);
 
     for i in 0..total {
@@ -212,9 +208,9 @@ pub fn color_rgba_with(
                 );
             }
             // 已经是自定义色时，把当前色画在彩虹格中间的小方块里
-            let is_custom = !presets
-                .iter()
-                .any(|c| c[0] == color[0] && c[1] == color[1] && c[2] == color[2] && color[3] == 255);
+            let is_custom = !presets.iter().any(|c| {
+                c[0] == color[0] && c[1] == color[1] && c[2] == color[2] && color[3] == 255
+            });
             if is_custom {
                 let inner = cell_r.shrink(6.0);
                 p.rect_filled(inner, 3.0, to_c32(*color));
@@ -258,7 +254,8 @@ pub fn color_rgba_with(
                 ui.data_mut(|d| d.insert_temp(pid, open_custom));
             } else {
                 let col = presets[i];
-                if color[0] != col[0] || color[1] != col[1] || color[2] != col[2] || color[3] != 255 {
+                if color[0] != col[0] || color[1] != col[1] || color[2] != col[2] || color[3] != 255
+                {
                     *color = [col[0], col[1], col[2], 255];
                     changed = true;
                 }

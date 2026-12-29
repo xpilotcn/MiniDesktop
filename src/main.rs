@@ -72,10 +72,9 @@ fn main() -> eframe::Result<()> {
     let (ax, ay, bx, by) = platform::work_area(0, 0);
     let dw = platform::dpi_scale();
     let dh = dw;
-    let (px, py) = cfg.pos.unwrap_or((
-        bx - (w * dw).round() as i32 - 40,
-        ay + 60,
-    ));
+    let (px, py) = cfg
+        .pos
+        .unwrap_or((bx - (w * dw).round() as i32 - 40, ay + 60));
     let px = px.clamp(ax, (bx - (w * dw).round() as i32).max(ax));
     let py = py.clamp(ay, (by - (h * dh).round() as i32).max(ay));
     let pos = [px as f32 / dw, py as f32 / dw];

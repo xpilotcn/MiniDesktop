@@ -1,29 +1,30 @@
 #![allow(clippy::upper_case_acronyms)]
 
-use std::sync::mpsc::{channel, Receiver, Sender};
 use std::sync::atomic::{AtomicBool, AtomicIsize, Ordering};
+use std::sync::mpsc::{channel, Receiver, Sender};
 use std::sync::{Mutex, OnceLock};
 
 use windows_sys::Win32::Foundation::{
     GetLastError, ERROR_ALREADY_EXISTS, HWND, LPARAM, LRESULT, POINT, RECT, WPARAM,
 };
-use windows_sys::Win32::Graphics::Gdi::{InvalidateRect,
-    BitBlt, CreateCompatibleBitmap, CreateCompatibleDC, CreateDIBSection, DeleteDC, DeleteObject,
-    GetDC, GetDIBits, MonitorFromPoint, ReleaseDC, SelectObject, BITMAPINFO, BITMAPINFOHEADER, BI_RGB,
-    CAPTUREBLT, DIB_RGB_COLORS, HBITMAP, LOGPIXELSX, MONITORINFO, MONITOR_DEFAULTTONEAREST, SRCCOPY,
-};
 use windows_sys::Win32::Graphics::Gdi::GetDeviceCaps;
-use windows_sys::Win32::UI::Controls::Dialogs::{
-    GetSaveFileNameW, OFN_EXPLORER, OFN_HIDEREADONLY, OFN_NOCHANGEDIR, OFN_OVERWRITEPROMPT,
-    OFN_PATHMUSTEXIST, OPENFILENAMEW,
+use windows_sys::Win32::Graphics::Gdi::{
+    BitBlt, CreateCompatibleBitmap, CreateCompatibleDC, CreateDIBSection, DeleteDC, DeleteObject,
+    GetDC, GetDIBits, InvalidateRect, MonitorFromPoint, ReleaseDC, SelectObject, BITMAPINFO,
+    BITMAPINFOHEADER, BI_RGB, CAPTUREBLT, DIB_RGB_COLORS, HBITMAP, LOGPIXELSX, MONITORINFO,
+    MONITOR_DEFAULTTONEAREST, SRCCOPY,
 };
 use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
-use windows_sys::Win32::System::Threading::{CreateMutexW, GetCurrentProcessId};
 use windows_sys::Win32::System::Registry::{
     RegCloseKey, RegDeleteValueW, RegOpenKeyExW, RegSetValueExW, HKEY, HKEY_CURRENT_USER,
     KEY_SET_VALUE, REG_SZ,
 };
 use windows_sys::Win32::System::SystemInformation::GetLocalTime;
+use windows_sys::Win32::System::Threading::{CreateMutexW, GetCurrentProcessId};
+use windows_sys::Win32::UI::Controls::Dialogs::{
+    GetSaveFileNameW, OFN_EXPLORER, OFN_HIDEREADONLY, OFN_NOCHANGEDIR, OFN_OVERWRITEPROMPT,
+    OFN_PATHMUSTEXIST, OPENFILENAMEW,
+};
 use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
     RegisterHotKey, ReleaseCapture, SetCapture, UnregisterHotKey, MOD_ALT, MOD_CONTROL, MOD_SHIFT,
     MOD_WIN,
@@ -35,18 +36,14 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{
     AppendMenuW, CreateIconIndirect, CreatePopupMenu, CreateWindowExW, DefWindowProcW, DestroyMenu,
     DestroyWindow, DispatchMessageW, EnumWindows, GetAncestor, GetClassNameW, GetCursorPos,
     GetMessageW, GetSystemMetrics, GetWindowLongPtrW, GetWindowRect, GetWindowThreadProcessId,
-    IsWindowVisible, IsIconic,
-    LoadCursorW, PostMessageW, PostQuitMessage, RegisterClassW, SetForegroundWindow,
-    SetWindowLongPtrW, SetWindowPos,
-    ShowWindow, TrackPopupMenu,
-    TranslateMessage, WindowFromPoint, CS_HREDRAW, CS_VREDRAW, CW_USEDEFAULT, GA_ROOT, GWL_EXSTYLE,
-    GWLP_HWNDPARENT,
-    HWND_TOPMOST,
-    ICONINFO, IDC_ARROW, MF_SEPARATOR, MF_STRING, MSG, SM_CXVIRTUALSCREEN,
-    SM_CYVIRTUALSCREEN, SM_XVIRTUALSCREEN, SM_YVIRTUALSCREEN, SWP_FRAMECHANGED, SWP_NOACTIVATE,
-    SWP_NOMOVE, SWP_NOSIZE,
-    SWP_NOZORDER, SW_HIDE, SW_RESTORE, SW_SHOWNOACTIVATE, TPM_BOTTOMALIGN, TPM_LEFTALIGN, TPM_RETURNCMD, TPM_RIGHTBUTTON, WM_APP,
-    WM_DESTROY, WM_HOTKEY, WM_LBUTTONUP, WM_RBUTTONUP, WNDCLASSW, WS_EX_APPWINDOW, WS_EX_TOOLWINDOW, WS_POPUP,
+    IsIconic, IsWindowVisible, LoadCursorW, PostMessageW, PostQuitMessage, RegisterClassW,
+    SetForegroundWindow, SetWindowLongPtrW, SetWindowPos, ShowWindow, TrackPopupMenu,
+    TranslateMessage, WindowFromPoint, CS_HREDRAW, CS_VREDRAW, CW_USEDEFAULT, GA_ROOT,
+    GWLP_HWNDPARENT, GWL_EXSTYLE, HWND_TOPMOST, ICONINFO, IDC_ARROW, MF_SEPARATOR, MF_STRING, MSG,
+    SM_CXVIRTUALSCREEN, SM_CYVIRTUALSCREEN, SM_XVIRTUALSCREEN, SM_YVIRTUALSCREEN, SWP_FRAMECHANGED,
+    SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER, SW_HIDE, SW_RESTORE, SW_SHOWNOACTIVATE,
+    TPM_BOTTOMALIGN, TPM_LEFTALIGN, TPM_RETURNCMD, TPM_RIGHTBUTTON, WM_APP, WM_DESTROY, WM_HOTKEY,
+    WM_LBUTTONUP, WM_RBUTTONUP, WNDCLASSW, WS_EX_APPWINDOW, WS_EX_TOOLWINDOW, WS_POPUP,
 };
 
 pub type Handle = HWND;
@@ -153,7 +150,9 @@ fn taskbar_apply(h: Handle, force_refresh: bool) {
         let changed = cur != want;
         if changed {
             SetWindowLongPtrW(h, GWL_EXSTYLE, want);
-            plog(&format!("hide_from_taskbar hwnd={h:?} ex {cur:#x} -> {want:#x}"));
+            plog(&format!(
+                "hide_from_taskbar hwnd={h:?} ex {cur:#x} -> {want:#x}"
+            ));
         }
         // 样式刚被纠正过、或是启动首刷时，必须走一遍"隐藏→再显示"，
         // 否则窗口创建时已经登记进任务栏的那个按钮会残留
@@ -182,7 +181,9 @@ pub fn sync_taskbar_style(h: Handle) {
         let want = (cur & !(WS_EX_APPWINDOW as isize)) | (WS_EX_TOOLWINDOW as isize);
         if cur != want {
             SetWindowLongPtrW(h, GWL_EXSTYLE, want);
-            plog(&format!("sync_taskbar_style hwnd={h:?} ex {cur:#x} -> {want:#x}"));
+            plog(&format!(
+                "sync_taskbar_style hwnd={h:?} ex {cur:#x} -> {want:#x}"
+            ));
             // 光改样式不会把已经登记好的任务栏按钮带走，得清洗一次。
             // 预算 3 次：防 eframe 反复重设样式把这里变成每帧隐藏/显示（那是闪屏）。
             if TASKBAR_REFRESH_BUDGET.fetch_sub(1, Ordering::SeqCst) > 0 && IsWindowVisible(h) != 0
@@ -254,7 +255,11 @@ fn plog(msg: &str) {
             .ok()
             .and_then(|e| e.parent().map(|d| d.join("dock.log")))
             .unwrap_or_else(|| std::path::PathBuf::from("dock.log"));
-        if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(p) {
+        if let Ok(mut f) = std::fs::OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(p)
+        {
             let _ = writeln!(f, "{} [plat] {}", local_stamp(), msg);
         }
     }
@@ -439,7 +444,11 @@ unsafe extern "system" fn wndproc(hwnd: Handle, msg: u32, wp: WPARAM, lp: LPARAM
 }
 
 unsafe fn show_menu(hwnd: Handle) {
-    let (tk, sk) = MENU_TEXT.lock().ok().and_then(|g| g.clone()).unwrap_or_default();
+    let (tk, sk) = MENU_TEXT
+        .lock()
+        .ok()
+        .and_then(|g| g.clone())
+        .unwrap_or_default();
     let menu = CreatePopupMenu();
     if menu.is_null() {
         return;
@@ -670,7 +679,14 @@ unsafe fn make_icon() -> windows_sys::Win32::UI::WindowsAndMessaging::HICON {
     bmi.bmiHeader.biCompression = BI_RGB;
 
     let mut bits: *mut std::ffi::c_void = std::ptr::null_mut();
-    let dib: HBITMAP = CreateDIBSection(memdc, &bmi, DIB_RGB_COLORS, &mut bits, std::ptr::null_mut(), 0);
+    let dib: HBITMAP = CreateDIBSection(
+        memdc,
+        &bmi,
+        DIB_RGB_COLORS,
+        &mut bits,
+        std::ptr::null_mut(),
+        0,
+    );
     if dib.is_null() || bits.is_null() {
         DeleteDC(memdc);
         return std::ptr::null_mut();
@@ -734,7 +750,7 @@ fn monitor_info(x: i32, y: i32, work: bool) -> (i32, i32, i32, i32) {
     }
 }
 
-use windows_sys::Win32::Graphics::Gdi::{GetMonitorInfoW as GetMonitorInfoWLocal};
+use windows_sys::Win32::Graphics::Gdi::GetMonitorInfoW as GetMonitorInfoWLocal;
 
 /// 工作区（不含任务栏），物理像素
 pub fn work_area(x: i32, y: i32) -> (i32, i32, i32, i32) {
@@ -778,9 +794,10 @@ pub fn save_file_dialog(owner: Handle, dir: &str, name: &str) -> Option<String> 
             buf[i] = c;
         }
         // 过滤器字符串：double-NUL 结尾，每段都是 NUL 分隔
-        let filter: Vec<u16> = "PNG 图片\u{0}*.png\u{0}JPEG 图片\u{0}*.jpg;*.jpeg\u{0}所有文件\u{0}*.*\u{0}\u{0}"
-            .encode_utf16()
-            .collect();
+        let filter: Vec<u16> =
+            "PNG 图片\u{0}*.png\u{0}JPEG 图片\u{0}*.jpg;*.jpeg\u{0}所有文件\u{0}*.*\u{0}\u{0}"
+                .encode_utf16()
+                .collect();
         let title = wide("图片另存为");
         let defext = wide("png");
         let mut ofn: OPENFILENAMEW = std::mem::zeroed();
@@ -857,16 +874,9 @@ pub fn release_mouse() {
     }
 }
 
-pub fn bring_topmost(h: Handle) {    unsafe {
-        SetWindowPos(
-            h,
-            HWND_TOPMOST,
-            0,
-            0,
-            0,
-            0,
-            SWP_NOSIZE | SWP_NOACTIVATE,
-        );
+pub fn bring_topmost(h: Handle) {
+    unsafe {
+        SetWindowPos(h, HWND_TOPMOST, 0, 0, 0, 0, SWP_NOSIZE | SWP_NOACTIVATE);
     }
 }
 
@@ -1089,7 +1099,6 @@ pub fn window_visible_ratio(h: Handle) -> f32 {
     let ih = (iy2 - iy1).max(0) as f32;
     (iw * ih) / (ww as f32 * wh as f32)
 }
-
 
 pub fn set_autostart(enable: bool) -> bool {
     unsafe {

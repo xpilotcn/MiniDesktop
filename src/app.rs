@@ -6,7 +6,6 @@ use egui::{
     Vec2,
 };
 
-use raw_window_handle::HasRawWindowHandle;
 use crate::bg::Wallpaper;
 use crate::config::{
     font_file, Action, BgMode, Config, Dock, Layout, Tile, GRID_BAR, GROUP_NAME_MAX, MID_GAP,
@@ -15,6 +14,7 @@ use crate::config::{
 use crate::dialogs::{self, DlgResult, GroupDraft, SettingsOut, TileDraft};
 use crate::platform::{self, AppEvent, TrayCmd};
 use crate::shot::{Shot, ShotAction};
+use raw_window_handle::HasRawWindowHandle;
 
 const STRIP_W: f32 = 22.0;
 const STRIP_H: f32 = 26.0;
@@ -68,8 +68,13 @@ fn shot_stress() -> Option<ShotStress> {
     let s = std::env::var_os("MINIDESKTOP_SHOT_STRESS")
         .map(|v| v.to_string_lossy().to_string())
         .or_else(|| {
-            let p = std::env::current_exe().ok()?.parent()?.join("shot-stress.flag");
-            std::fs::read_to_string(p).ok().map(|s| s.trim().to_string())
+            let p = std::env::current_exe()
+                .ok()?
+                .parent()?
+                .join("shot-stress.flag");
+            std::fs::read_to_string(p)
+                .ok()
+                .map(|s| s.trim().to_string())
         })?;
     if s.eq_ignore_ascii_case("show") {
         Some(ShotStress::Show)
@@ -306,15 +311,16 @@ impl App {
             .map(|v| v.to_string_lossy().to_string())
             .or_else(|| {
                 let p = std::env::current_exe().ok()?.parent()?.join("qa.flag");
-                std::fs::read_to_string(p).ok().map(|s| s.trim().to_string())
+                std::fs::read_to_string(p)
+                    .ok()
+                    .map(|s| s.trim().to_string())
             });
         if let Some(qa) = qa {
             match qa.as_str() {
                 "tile" => {
                     if let Some(t) = self.cfg.group().and_then(|g| g.tiles.first()).cloned() {
                         let gi = self.cfg.active_group;
-                        self.tile_draft =
-                            Some(crate::dialogs::TileDraft::new(0, &t, false, gi));
+                        self.tile_draft = Some(crate::dialogs::TileDraft::new(0, &t, false, gi));
                     }
                 }
                 "group" => {
@@ -381,7 +387,12 @@ impl App {
         }
         self.visible = v;
         platform::set_main_visible(v);
-        self.dlog(&format!("set_visible({}) -> main_visible={} retracted={}", v, platform::main_visible(), self.retracted));
+        self.dlog(&format!(
+            "set_visible({}) -> main_visible={} retracted={}",
+            v,
+            platform::main_visible(),
+            self.retracted
+        ));
         if v {
             self.last_hover = self.now(ctx);
             if self.retracted {
@@ -402,7 +413,10 @@ impl App {
                     // 以 Win32 里的真实状态为准（热键处理线程已经把窗口显示/隐藏过了），
                     // 别用 self.visible 反推：两边一旦不同步，热键就会"越按越出不来"。
                     let v = platform::main_visible();
-                    self.dlog(&format!("pump Toggle -> sync visible={v} (app had {})", self.visible));
+                    self.dlog(&format!(
+                        "pump Toggle -> sync visible={v} (app had {})",
+                        self.visible
+                    ));
                     self.set_visible(ctx, v);
                 }
                 AppEvent::Show => self.set_visible(ctx, true),
@@ -496,7 +510,9 @@ impl App {
         for c in img.pixels() {
             rgba.extend_from_slice(&[c.r(), c.g(), c.b(), 255]);
         }
-        if let Some(buf) = image::ImageBuffer::<image::Rgba<u8>, Vec<u8>>::from_raw(w as u32, h as u32, rgba) {
+        if let Some(buf) =
+            image::ImageBuffer::<image::Rgba<u8>, Vec<u8>>::from_raw(w as u32, h as u32, rgba)
+        {
             let _ = buf.save(&path);
         }
     }
@@ -512,11 +528,9 @@ impl App {
             for c in img.pixels() {
                 rgb.extend_from_slice(&[c.r(), c.g(), c.b()]);
             }
-            let Some(buf) = image::ImageBuffer::<image::Rgb<u8>, Vec<u8>>::from_raw(
-                w as u32,
-                h as u32,
-                rgb,
-            ) else {
+            let Some(buf) =
+                image::ImageBuffer::<image::Rgb<u8>, Vec<u8>>::from_raw(w as u32, h as u32, rgb)
+            else {
                 return false;
             };
             return image::save_buffer_with_format(
@@ -545,15 +559,8 @@ impl App {
         } else {
             image::ImageFormat::Png
         };
-        image::save_buffer_with_format(
-            path,
-            &buf,
-            w as u32,
-            h as u32,
-            image::ColorType::Rgba8,
-            fmt,
-        )
-        .is_ok()
+        image::save_buffer_with_format(path, &buf, w as u32, h as u32, image::ColorType::Rgba8, fmt)
+            .is_ok()
     }
 
     fn copy_clip(&self, img: &egui::ColorImage) {
@@ -571,7 +578,6 @@ impl App {
         }
     }
 
-
     // ---------------- 贴边 / 自动隐藏 ----------------
 
     fn dlog(&self, msg: &str) {
@@ -588,7 +594,11 @@ impl App {
                 .ok()
                 .and_then(|e| e.parent().map(|d| d.join("dock.log")))
                 .unwrap_or_else(|| std::path::PathBuf::from("dock.log"));
-            if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(p) {
+            if let Ok(mut f) = std::fs::OpenOptions::new()
+                .create(true)
+                .append(true)
+                .open(p)
+            {
                 let _ = writeln!(f, "{} {}", platform::local_stamp(), msg);
             }
         }
@@ -658,7 +668,10 @@ impl App {
             }
             self.cfg.pos = Some((wl, wt));
             self.pos_save_at = Some(self.now(ctx) + 0.4);
-            self.dlog(&format!("drag end -> {},{} cfg.pos={:?}", wl, wt, self.cfg.pos));
+            self.dlog(&format!(
+                "drag end -> {},{} cfg.pos={:?}",
+                wl, wt, self.cfg.pos
+            ));
         }
         self.snap_hint = None;
         ctx.request_repaint();
@@ -719,7 +732,13 @@ impl App {
             None => None,
             Some(k) => {
                 // 角上两条边贴得一样近时，沿用上一次的判定，避免在两个角之间来回跳
-                let dist = |e: Dock| cands.iter().find(|(c, _)| *c == e).map(|(_, d)| *d).unwrap_or(i32::MAX);
+                let dist = |e: Dock| {
+                    cands
+                        .iter()
+                        .find(|(c, _)| *c == e)
+                        .map(|(_, d)| *d)
+                        .unwrap_or(i32::MAX)
+                };
                 match self.cfg.dock {
                     Some(prev) if prev != k && (dist(prev) - dist(k)).abs() <= 1 => Some(prev),
                     _ => Some(k),
@@ -746,11 +765,7 @@ impl App {
         }
         if inside {
             self.last_hover = now;
-        } else if self.cfg.edge_hide
-            && dock.is_some()
-            && !self.busy()
-            && now > self.boot_at + 4.0
-        {
+        } else if self.cfg.edge_hide && dock.is_some() && !self.busy() && now > self.boot_at + 4.0 {
             // 展开后鼠标一离开主界面就立刻收起（不再等 0.9 秒）
             self.retract(ctx);
         }
@@ -817,7 +832,10 @@ impl App {
         let Some(h) = self.hwnd else { return };
         let (wl, wt, ww, wh) = platform::window_rect(h);
         self.saved_pos = Some((wl, wt));
-        self.dlog(&format!("retract dock={:?} from {},{} {}x{}", self.cfg.dock, wl, wt, ww, wh));
+        self.dlog(&format!(
+            "retract dock={:?} from {},{} {}x{}",
+            self.cfg.dock, wl, wt, ww, wh
+        ));
         let (ax, ay, bx, by) = platform::work_area(wl + ww / 2, wt + wh / 2);
         let ppp = ctx.pixels_per_point();
         // 收起后的抓手：靠屏幕边一条 15×40 的透明提示条，只画「⋮⋮」那样的抓手点
@@ -871,7 +889,10 @@ impl App {
         platform::set_rect(h, x, y, wp, hp);
         // 回到面板：恢复系统圆角（面板自己的圆角照旧由绘制层负责）
         platform::set_window_round_corners(h, true);
-        self.dlog(&format!("expand saved={:?} dock={:?} -> {},{} {}x{}", self.saved_pos, self.cfg.dock, x, y, wp, hp));
+        self.dlog(&format!(
+            "expand saved={:?} dock={:?} -> {},{} {}x{}",
+            self.saved_pos, self.cfg.dock, x, y, wp, hp
+        ));
         self.retracted = false;
         self.last_hover = self.now(ctx);
         self.pin_pos = Some((x, y));
@@ -912,7 +933,9 @@ impl App {
         if self.cfg.bg_mode != BgMode::Image {
             return;
         }
-        let Some(tex) = self.wall.texture() else { return };
+        let Some(tex) = self.wall.texture() else {
+            return;
+        };
         let full = ui.ctx().viewport_rect();
         let uv = Rect::from_min_max(Pos2::ZERO, Pos2::new(1.0, 1.0));
         // 背景透明度：0 = 全透明、100 = 不透明，壁纸本身也跟着淡出
@@ -927,23 +950,23 @@ impl App {
     }
 
     /// 收起后抓手条的尺寸（宽 × 长）。调试版可用环境变量 MD_HANDLE=60x120 放大看效果
-fn handle_size() -> (f32, f32) {
-    #[cfg(debug_assertions)]
-    {
-        if let Ok(s) = std::env::var("MD_HANDLE") {
-            let mut it = s.split('x');
-            if let (Some(a), Some(b)) = (it.next(), it.next()) {
-                if let (Ok(a), Ok(b)) = (a.trim().parse::<f32>(), b.trim().parse::<f32>()) {
-                    return (a.clamp(6.0, 200.0), b.clamp(8.0, 400.0));
+    fn handle_size() -> (f32, f32) {
+        #[cfg(debug_assertions)]
+        {
+            if let Ok(s) = std::env::var("MD_HANDLE") {
+                let mut it = s.split('x');
+                if let (Some(a), Some(b)) = (it.next(), it.next()) {
+                    if let (Ok(a), Ok(b)) = (a.trim().parse::<f32>(), b.trim().parse::<f32>()) {
+                        return (a.clamp(6.0, 200.0), b.clamp(8.0, 400.0));
+                    }
                 }
             }
         }
+        // 厚 20、长 45：左右贴边时是 宽20×高45，上下贴边时自动换成 宽45×高20
+        (20.0, 45.0)
     }
-    // 厚 20、长 45：左右贴边时是 宽20×高45，上下贴边时自动换成 宽45×高20
-    (20.0, 45.0)
-}
 
-/// 收起后的抓手：3px 圆角的小矩形底 + 一排「::::」似的抓手短线（左右贴边时竖排、上下贴边时横排）
+    /// 收起后的抓手：3px 圆角的小矩形底 + 一排「::::」似的抓手短线（左右贴边时竖排、上下贴边时横排）
     fn draw_handle(&mut self, ui: &mut Ui) {
         let rect = ui.max_rect();
         let p = ui.painter();
@@ -983,7 +1006,11 @@ fn handle_size() -> (f32, f32) {
         let dash_len = 7.0f32; // 每根短线的长
         let dash_th = 1.8f32; // 短线的粗
         let gap = 3.4f32; // 线与线之间
-        let span = if vertical { rect.height() } else { rect.width() };
+        let span = if vertical {
+            rect.height()
+        } else {
+            rect.width()
+        };
         let n = (((span - 4.0 + gap) / (dash_th + gap)).floor() as usize).clamp(3, 12);
         let total = n as f32 * dash_th + (n as f32 - 1.0) * gap;
         let start = if vertical {
@@ -1042,17 +1069,11 @@ fn handle_size() -> (f32, f32) {
                 let p = ui.painter();
                 let cc = xr.center();
                 p.line_segment(
-                    [
-                        Pos2::new(cc.x - r, cc.y - r),
-                        Pos2::new(cc.x + r, cc.y + r),
-                    ],
+                    [Pos2::new(cc.x - r, cc.y - r), Pos2::new(cc.x + r, cc.y + r)],
                     Stroke::new(1.6, xc),
                 );
                 p.line_segment(
-                    [
-                        Pos2::new(cc.x + r, cc.y - r),
-                        Pos2::new(cc.x - r, cc.y + r),
-                    ],
+                    [Pos2::new(cc.x + r, cc.y - r), Pos2::new(cc.x - r, cc.y + r)],
                     Stroke::new(1.6, xc),
                 );
                 if xresp.clicked() || click_in(ui, xr) {
@@ -1060,8 +1081,7 @@ fn handle_size() -> (f32, f32) {
                 }
                 ui.add_space(2.0);
 
-                let (rect, resp) =
-                    ui.allocate_exact_size(Vec2::new(24.0, 20.0), Sense::click());
+                let (rect, resp) = ui.allocate_exact_size(Vec2::new(24.0, 20.0), Sense::click());
                 let c = if resp.hovered() {
                     Color32::from_rgb(235, 240, 250)
                 } else {
@@ -1123,11 +1143,7 @@ fn handle_size() -> (f32, f32) {
                 } else {
                     // 当前浅色 → 画月亮（点了变深色）
                     p.circle_stroke(ctr, 5.2, Stroke::new(1.5, tc));
-                    p.circle_filled(
-                        Pos2::new(ctr.x + 2.6, ctr.y - 1.6),
-                        4.6,
-                        self.panel_bg(),
-                    );
+                    p.circle_filled(Pos2::new(ctr.x + 2.6, ctr.y - 1.6), 4.6, self.panel_bg());
                 }
                 if tresp.clicked() || click_in(ui, trect) {
                     self.cfg.theme.toggle();
@@ -1229,15 +1245,13 @@ fn handle_size() -> (f32, f32) {
         let hi = Color32::from_rgba_unmultiplied(120, 190, 255, 150);
         let bar = match dock {
             Dock::Left => Rect::from_min_size(bg.min, Vec2::new(t, bg.height())),
-            Dock::Right => Rect::from_min_size(
-                Pos2::new(bg.max.x - t, bg.min.y),
-                Vec2::new(t, bg.height()),
-            ),
+            Dock::Right => {
+                Rect::from_min_size(Pos2::new(bg.max.x - t, bg.min.y), Vec2::new(t, bg.height()))
+            }
             Dock::Top => Rect::from_min_size(bg.min, Vec2::new(bg.width(), t)),
-            Dock::Bottom => Rect::from_min_size(
-                Pos2::new(bg.min.x, bg.max.y - t),
-                Vec2::new(bg.width(), t),
-            ),
+            Dock::Bottom => {
+                Rect::from_min_size(Pos2::new(bg.min.x, bg.max.y - t), Vec2::new(bg.width(), t))
+            }
         };
         p.rect_filled(bar, 2.0, hi);
         let ctr = match dock {
@@ -1310,10 +1324,8 @@ fn handle_size() -> (f32, f32) {
                 ui.spacing_mut().item_spacing.y = STRIP_GAP;
                 // 上翻箭头
                 if overflow {
-                    let (r, resp) = ui.allocate_exact_size(
-                        Vec2::new(strip_w, STRIP_ARROW),
-                        Sense::click(),
-                    );
+                    let (r, resp) =
+                        ui.allocate_exact_size(Vec2::new(strip_w, STRIP_ARROW), Sense::click());
                     let can = start > 0;
                     paint_arrow(ui.painter(), r, true, true, can);
                     if resp.clicked() && can {
@@ -1366,7 +1378,17 @@ fn handle_size() -> (f32, f32) {
                         );
                     } else {
                         let bg = pill_bg(tag, is_on, hover, false);
-                        paint_pill_v(ui.painter(), rect, &chars, gcolor, fs, fam.clone(), is_on, hover, bg);
+                        paint_pill_v(
+                            ui.painter(),
+                            rect,
+                            &chars,
+                            gcolor,
+                            fs,
+                            fam.clone(),
+                            is_on,
+                            hover,
+                            bg,
+                        );
                     }
                     if dragging.is_some() {
                         if let Some(q) = ptr {
@@ -1400,10 +1422,8 @@ fn handle_size() -> (f32, f32) {
                 }
                 // 下翻箭头
                 if overflow {
-                    let (r, resp) = ui.allocate_exact_size(
-                        Vec2::new(strip_w, STRIP_ARROW),
-                        Sense::click(),
-                    );
+                    let (r, resp) =
+                        ui.allocate_exact_size(Vec2::new(strip_w, STRIP_ARROW), Sense::click());
                     let can = start < max_start;
                     paint_arrow(ui.painter(), r, true, false, can);
                     if resp.clicked() && can {
@@ -1415,10 +1435,8 @@ fn handle_size() -> (f32, f32) {
             ui.horizontal(|ui| {
                 ui.spacing_mut().item_spacing.x = STRIP_GAP;
                 if overflow {
-                    let (r, resp) = ui.allocate_exact_size(
-                        Vec2::new(STRIP_ARROW, strip_h),
-                        Sense::click(),
-                    );
+                    let (r, resp) =
+                        ui.allocate_exact_size(Vec2::new(STRIP_ARROW, strip_h), Sense::click());
                     paint_arrow(ui.painter(), r, false, true, start > 0);
                     if resp.clicked() && start > 0 {
                         self.strip_start = start.saturating_sub(shown);
@@ -1426,10 +1444,8 @@ fn handle_size() -> (f32, f32) {
                 }
                 for k in start..(start + shown) {
                     if k == total {
-                        let (rect, resp) = ui.allocate_exact_size(
-                            Vec2::new(STRIP_ADD_H, strip_h),
-                            Sense::click(),
-                        );
+                        let (rect, resp) =
+                            ui.allocate_exact_size(Vec2::new(STRIP_ADD_H, strip_h), Sense::click());
                         ui.painter().rect_filled(rect, 5.0, strip_bg);
                         ui.painter().text(
                             rect.center(),
@@ -1470,7 +1486,17 @@ fn handle_size() -> (f32, f32) {
                         );
                     } else {
                         let bg = pill_bg(tag, is_on, hover, false);
-                        paint_pill_h(ui.painter(), rect, &name, gcolor, fs, fam.clone(), is_on, hover, bg);
+                        paint_pill_h(
+                            ui.painter(),
+                            rect,
+                            &name,
+                            gcolor,
+                            fs,
+                            fam.clone(),
+                            is_on,
+                            hover,
+                            bg,
+                        );
                     }
                     if dragging.is_some() {
                         if let Some(q) = ptr {
@@ -1503,10 +1529,8 @@ fn handle_size() -> (f32, f32) {
                     }
                 }
                 if overflow {
-                    let (r, resp) = ui.allocate_exact_size(
-                        Vec2::new(STRIP_ARROW, strip_h),
-                        Sense::click(),
-                    );
+                    let (r, resp) =
+                        ui.allocate_exact_size(Vec2::new(STRIP_ARROW, strip_h), Sense::click());
                     paint_arrow(ui.painter(), r, false, false, start < max_start);
                     if resp.clicked() && start < max_start {
                         self.strip_start = (start + shown).min(max_start);
@@ -1553,9 +1577,29 @@ fn handle_size() -> (f32, f32) {
                         crate::tilefx::paint_lift_shadow(&gp, ghost, 6.0, 0.85);
                         if vertical {
                             let chars: Vec<char> = name.chars().collect();
-                            paint_pill_v(&gp, ghost, &chars, gcolor, fs, fam.clone(), true, true, bg);
+                            paint_pill_v(
+                                &gp,
+                                ghost,
+                                &chars,
+                                gcolor,
+                                fs,
+                                fam.clone(),
+                                true,
+                                true,
+                                bg,
+                            );
                         } else {
-                            paint_pill_h(&gp, ghost, &name, gcolor, fs, fam.clone(), true, true, bg);
+                            paint_pill_h(
+                                &gp,
+                                ghost,
+                                &name,
+                                gcolor,
+                                fs,
+                                fam.clone(),
+                                true,
+                                true,
+                                bg,
+                            );
                         }
                     }
                 }
@@ -1569,7 +1613,11 @@ fn handle_size() -> (f32, f32) {
                 if strip_rect.contains(p) {
                     let dy = ui.ctx().input(|i| i.smooth_scroll_delta.y);
                     if dy.abs() > 0.5 {
-                        let next = if dy < 0.0 { start + 1 } else { start.saturating_sub(1) };
+                        let next = if dy < 0.0 {
+                            start + 1
+                        } else {
+                            start.saturating_sub(1)
+                        };
                         self.strip_start = next.min(max_start);
                         ui.ctx().request_repaint();
                     }
@@ -1580,12 +1628,8 @@ fn handle_size() -> (f32, f32) {
         // 拖动排序：松手时看落在哪个分组上
         if let Some(from) = self.drag_group {
             if ui.ctx().input(|i| i.pointer.any_released()) {
-                let to = ptr.and_then(|p| {
-                    pills
-                        .iter()
-                        .find(|(_, r)| r.contains(p))
-                        .map(|(i, _)| *i)
-                });
+                let to =
+                    ptr.and_then(|p| pills.iter().find(|(_, r)| r.contains(p)).map(|(i, _)| *i));
                 if let Some(to) = to {
                     if to != from && to < total {
                         let g = self.cfg.groups.remove(from);
@@ -1597,7 +1641,8 @@ fn handle_size() -> (f32, f32) {
                 self.drag_group = None;
                 ui.ctx().request_repaint();
             } else {
-                ui.ctx().request_repaint_after(std::time::Duration::from_millis(60));
+                ui.ctx()
+                    .request_repaint_after(std::time::Duration::from_millis(60));
             }
         }
 
@@ -1636,7 +1681,11 @@ fn handle_size() -> (f32, f32) {
                 self.strip_drop = Some(i);
             }
             if let Some(i) = self.strip_drop {
-                if let Some(r) = self.strip_pills.iter().find(|(k, _)| *k == i).map(|(_, r)| *r)
+                if let Some(r) = self
+                    .strip_pills
+                    .iter()
+                    .find(|(k, _)| *k == i)
+                    .map(|(_, r)| *r)
                 {
                     let p = ui.painter();
                     // 淡淡一层光晕 + 贴边亮绿框：不盖住标签文字，又能一眼看出"松手就丢这里"
@@ -1779,10 +1828,7 @@ fn handle_size() -> (f32, f32) {
             cols as f32 * size.x + (cols - 1) as f32 * gap,
             rows as f32 * size.y + (rows - 1) as f32 * gap,
         );
-        let max_scroll = Vec2::new(
-            (content.x - view.x).max(0.0),
-            (content.y - view.y).max(0.0),
-        );
+        let max_scroll = Vec2::new((content.x - view.x).max(0.0), (content.y - view.y).max(0.0));
         self.grid_scroll.x = self.grid_scroll.x.clamp(0.0, max_scroll.x);
         self.grid_scroll.y = self.grid_scroll.y.clamp(0.0, max_scroll.y);
         let origin = ui.cursor().min;
@@ -1818,164 +1864,166 @@ fn handle_size() -> (f32, f32) {
         // 套一个尺寸正好等于可视区（最多 10 行 × 10 列）的容器：
         // ScrollArea 的可用宽高被锁死，不会因为外层多一点空间就露出半列/半行磁块。
         let out = ui
-            .allocate_ui_with_layout(
-                view,
-                UiLayout::top_down(Align::Min),
-                |ui| {
-        let inner = sa
-            .show(ui, |ui| {
-            ui.vertical(|ui| {
-                ui.spacing_mut().item_spacing = Vec2::new(gap, gap);
-                for _r in 0..rows {
-                    ui.horizontal(|ui| {
-                        for _c in 0..cols {
-                        let idx = slots.len();
-                        let (rect, resp) =
-                            ui.allocate_exact_size(size, Sense::click_and_drag());
-                        slots.push(rect);
-                        if idx < total {
-                            let is_prev = idx >= count;
-                            let t = if is_prev {
-                                preview.clone().unwrap()
-                            } else {
-                                self.cfg.group().unwrap().tiles[idx].clone()
-                            };
-                            // 字号 / 字体 / 粗体统一走全局设置，磁块不再单独设置
-                            let fx = self.cfg.hover_fx;
-                            let held = resp.hovered() || resp.dragged();
-                            // 被拎走的那块在原位只留一个虚线空位，实体跟着指针走
-                            let is_src = dragging == Some(idx) && ptr.is_some();
-                            let fx_t = if fx == crate::config::HoverFx::None {
-                                0.0
-                            } else if fx_preview() {
-                                1.0
-                            } else {
-                                ui.ctx().animate_bool_with_time(
-                                    ui.id().with(("tile_fx", idx)),
-                                    held && !is_src,
-                                    0.12,
-                                )
-                            };
-                            let vis = if is_src {
-                                let p = ui.painter();
-                                p.rect_filled(
-                                    rect,
-                                    self.cfg.tile_radius,
-                                    Color32::from_black_alpha(45),
-                                );
-                                p.rect_stroke(
-                                    rect,
-                                    self.cfg.tile_radius,
-                                    Stroke::new(1.2, Color32::from_white_alpha(120)),
-                                    StrokeKind::Inside,
-                                );
-                                rect
-                            } else {
-                                self.paint_tile_at(
-                                    ui.painter(),
-                                    rect,
-                                    &t,
-                                    fx,
-                                    fx_t,
-                                    ui.ctx().pointer_hover_pos(),
-                                )
-                            };
-                            // 右上角"⋯"编辑入口（热区 34px，用户反馈原来太小），跟着视觉矩形一起浮
-                            let btn = Rect::from_center_size(
-                                Pos2::new(vis.max.x - 17.0, vis.min.y + 17.0),
-                                Vec2::splat(34.0),
-                            );
-                            if is_prev {
-                                // 预览磁块（弹窗还没保存）：虚框示意，不做任何交互
-                                ui.painter().rect_stroke(
-                                    vis,
-                                    self.cfg.tile_radius,
-                                    Stroke::new(1.4, Color32::from_white_alpha(120)),
-                                    StrokeKind::Inside,
-                                );
-                                ui.painter().text(
-                                    Pos2::new(vis.center().x, vis.max.y - 9.0),
-                                    Align2::CENTER_CENTER,
-                                    "预览",
-                                    FontId::proportional(10.0),
-                                    Color32::from_white_alpha(150),
-                                );
-                            } else if resp.hovered() || resp.dragged() {
-                                let p = ui.painter();
-                                p.circle_filled(
-                                    btn.center(),
-                                    12.0,
-                                    Color32::from_black_alpha(120),
-                                );
-                                p.circle_stroke(
-                                    btn.center(),
-                                    12.0,
-                                    Stroke::new(1.0, Color32::from_white_alpha(110)),
-                                );
-                                dots3(p, btn.center());
-                            }
-                            if !is_prev && resp.clicked() && !menu_busy {
-                                let p = resp.interact_pointer_pos().unwrap_or(rect.center());
-                                if btn.contains(p) {
-                                    menu = Some((
-                                        idx,
-                                        Rect::from_min_size(btn.center(), Vec2::ZERO),
-                                    ));
-                                } else {
-                                    run = Some(idx);
-                                }
-                            }
-                            if !is_prev && resp.secondary_clicked() {
-                                let p = resp.interact_pointer_pos().unwrap_or(rect.center());
-                                menu = Some((idx, Rect::from_min_size(p, Vec2::ZERO)));
-                            }
-                            if !is_prev && resp.drag_started() {
-                                self.drag_tile = Some(idx);
-                                if let Some(p) = ui.ctx().pointer_interact_pos() {
-                                    self.drag_grab = p - rect.min;
-                                }
-                            }
-                            if !is_prev && resp.hovered() && !resp.dragged() {
-                                hover_tip = Some((idx, rect));
-                            }
-                            if !is_prev && dragging.is_some() {
-                                if let Some(p) = ptr {
-                                    if rect.contains(p) {
+            .allocate_ui_with_layout(view, UiLayout::top_down(Align::Min), |ui| {
+                let inner = sa.show(ui, |ui| {
+                    ui.vertical(|ui| {
+                        ui.spacing_mut().item_spacing = Vec2::new(gap, gap);
+                        for _r in 0..rows {
+                            ui.horizontal(|ui| {
+                                for _c in 0..cols {
+                                    let idx = slots.len();
+                                    let (rect, resp) =
+                                        ui.allocate_exact_size(size, Sense::click_and_drag());
+                                    slots.push(rect);
+                                    if idx < total {
+                                        let is_prev = idx >= count;
+                                        let t = if is_prev {
+                                            preview.clone().unwrap()
+                                        } else {
+                                            self.cfg.group().unwrap().tiles[idx].clone()
+                                        };
+                                        // 字号 / 字体 / 粗体统一走全局设置，磁块不再单独设置
+                                        let fx = self.cfg.hover_fx;
+                                        let held = resp.hovered() || resp.dragged();
+                                        // 被拎走的那块在原位只留一个虚线空位，实体跟着指针走
+                                        let is_src = dragging == Some(idx) && ptr.is_some();
+                                        let fx_t = if fx == crate::config::HoverFx::None {
+                                            0.0
+                                        } else if fx_preview() {
+                                            1.0
+                                        } else {
+                                            ui.ctx().animate_bool_with_time(
+                                                ui.id().with(("tile_fx", idx)),
+                                                held && !is_src,
+                                                0.12,
+                                            )
+                                        };
+                                        let vis = if is_src {
+                                            let p = ui.painter();
+                                            p.rect_filled(
+                                                rect,
+                                                self.cfg.tile_radius,
+                                                Color32::from_black_alpha(45),
+                                            );
+                                            p.rect_stroke(
+                                                rect,
+                                                self.cfg.tile_radius,
+                                                Stroke::new(1.2, Color32::from_white_alpha(120)),
+                                                StrokeKind::Inside,
+                                            );
+                                            rect
+                                        } else {
+                                            self.paint_tile_at(
+                                                ui.painter(),
+                                                rect,
+                                                &t,
+                                                fx,
+                                                fx_t,
+                                                ui.ctx().pointer_hover_pos(),
+                                            )
+                                        };
+                                        // 右上角"⋯"编辑入口（热区 34px，用户反馈原来太小），跟着视觉矩形一起浮
+                                        let btn = Rect::from_center_size(
+                                            Pos2::new(vis.max.x - 17.0, vis.min.y + 17.0),
+                                            Vec2::splat(34.0),
+                                        );
+                                        if is_prev {
+                                            // 预览磁块（弹窗还没保存）：虚框示意，不做任何交互
+                                            ui.painter().rect_stroke(
+                                                vis,
+                                                self.cfg.tile_radius,
+                                                Stroke::new(1.4, Color32::from_white_alpha(120)),
+                                                StrokeKind::Inside,
+                                            );
+                                            ui.painter().text(
+                                                Pos2::new(vis.center().x, vis.max.y - 9.0),
+                                                Align2::CENTER_CENTER,
+                                                "预览",
+                                                FontId::proportional(10.0),
+                                                Color32::from_white_alpha(150),
+                                            );
+                                        } else if resp.hovered() || resp.dragged() {
+                                            let p = ui.painter();
+                                            p.circle_filled(
+                                                btn.center(),
+                                                12.0,
+                                                Color32::from_black_alpha(120),
+                                            );
+                                            p.circle_stroke(
+                                                btn.center(),
+                                                12.0,
+                                                Stroke::new(1.0, Color32::from_white_alpha(110)),
+                                            );
+                                            dots3(p, btn.center());
+                                        }
+                                        if !is_prev && resp.clicked() && !menu_busy {
+                                            let p = resp
+                                                .interact_pointer_pos()
+                                                .unwrap_or(rect.center());
+                                            if btn.contains(p) {
+                                                menu = Some((
+                                                    idx,
+                                                    Rect::from_min_size(btn.center(), Vec2::ZERO),
+                                                ));
+                                            } else {
+                                                run = Some(idx);
+                                            }
+                                        }
+                                        if !is_prev && resp.secondary_clicked() {
+                                            let p = resp
+                                                .interact_pointer_pos()
+                                                .unwrap_or(rect.center());
+                                            menu = Some((idx, Rect::from_min_size(p, Vec2::ZERO)));
+                                        }
+                                        if !is_prev && resp.drag_started() {
+                                            self.drag_tile = Some(idx);
+                                            if let Some(p) = ui.ctx().pointer_interact_pos() {
+                                                self.drag_grab = p - rect.min;
+                                            }
+                                        }
+                                        if !is_prev && resp.hovered() && !resp.dragged() {
+                                            hover_tip = Some((idx, rect));
+                                        }
+                                        if !is_prev && dragging.is_some() {
+                                            if let Some(p) = ptr {
+                                                if rect.contains(p) {
+                                                    ui.painter().rect_stroke(
+                                                        rect,
+                                                        self.cfg.tile_radius,
+                                                        Stroke::new(
+                                                            2.0,
+                                                            Color32::from_rgb(255, 214, 102),
+                                                        ),
+                                                        StrokeKind::Inside,
+                                                    );
+                                                }
+                                            }
+                                        }
+                                    } else if idx == total {
                                         ui.painter().rect_stroke(
                                             rect,
                                             self.cfg.tile_radius,
-                                            Stroke::new(2.0, Color32::from_rgb(255, 214, 102)),
+                                            Stroke::new(1.2, Color32::from_white_alpha(70)),
                                             StrokeKind::Inside,
                                         );
+                                        ui.painter().text(
+                                            rect.center(),
+                                            Align2::CENTER_CENTER,
+                                            "+",
+                                            FontId::proportional(24.0),
+                                            Color32::from_white_alpha(160),
+                                        );
+                                        if resp.clicked() && !menu_busy {
+                                            add = true;
+                                        }
                                     }
                                 }
-                            }
-                        } else if idx == total {
-                            ui.painter().rect_stroke(
-                                rect,
-                                self.cfg.tile_radius,
-                                Stroke::new(1.2, Color32::from_white_alpha(70)),
-                                StrokeKind::Inside,
-                            );
-                            ui.painter().text(
-                                rect.center(),
-                                Align2::CENTER_CENTER,
-                                "+",
-                                FontId::proportional(24.0),
-                                Color32::from_white_alpha(160),
-                            );
-                            if resp.clicked() && !menu_busy {
-                                add = true;
-                            }
+                            });
                         }
-                    }
+                    });
                 });
-                }
-            });
-        });
-        inner
-            },
-            )
+                inner
+            })
             .inner;
 
         // 滚轮/滚动区自己算出的偏移量回写；拖动滚动条期间以拖动目标为准，偏离超过阈值就继续喂
@@ -2042,7 +2090,8 @@ fn handle_size() -> (f32, f32) {
                         self.cfg.save();
                         self.strip_active = self.cfg.active_group;
                     }
-                } else if let Some(to) = ptr.and_then(|p| slots.iter().position(|r| r.contains(p))) {
+                } else if let Some(to) = ptr.and_then(|p| slots.iter().position(|r| r.contains(p)))
+                {
                     let to = to.min(count);
                     if to != from {
                         if let Some(g) = self.cfg.group_mut() {
@@ -2059,7 +2108,8 @@ fn handle_size() -> (f32, f32) {
                 self.strip_drop = None;
                 ui.ctx().request_repaint();
             } else {
-                ui.ctx().request_repaint_after(std::time::Duration::from_millis(60));
+                ui.ctx()
+                    .request_repaint_after(std::time::Duration::from_millis(60));
             }
         }
 
@@ -2134,11 +2184,17 @@ fn handle_size() -> (f32, f32) {
             );
             let len = ((span / content.y) * span).clamp(24.0, span);
             let y = origin.y + (off / maxs) * (span - len);
-            let hr = Rect::from_min_max(
-                Pos2::new(cx - w * 0.5, y),
-                Pos2::new(cx + w * 0.5, y + len),
+            let hr =
+                Rect::from_min_max(Pos2::new(cx - w * 0.5, y), Pos2::new(cx + w * 0.5, y + len));
+            p.rect_filled(
+                hr,
+                w * 0.5,
+                if resp.hovered() || resp.dragged() {
+                    hot
+                } else {
+                    idle
+                },
             );
-            p.rect_filled(hr, w * 0.5, if resp.hovered() || resp.dragged() { hot } else { idle });
             if resp.dragged() {
                 let d = resp.drag_delta().y;
                 let travel = (span - len).max(1.0);
@@ -2149,7 +2205,8 @@ fn handle_size() -> (f32, f32) {
                 ui.ctx().request_repaint();
             } else if resp.clicked() {
                 if let Some(q) = resp.interact_pointer_pos() {
-                    let frac = ((q.y - origin.y - len * 0.5) / (span - len).max(1.0)).clamp(0.0, 1.0);
+                    let frac =
+                        ((q.y - origin.y - len * 0.5) / (span - len).max(1.0)).clamp(0.0, 1.0);
                     self.grid_seek = Some(Vec2::new(
                         self.grid_seek.map(|s| s.x).unwrap_or(self.grid_scroll.x),
                         frac * maxs,
@@ -2188,11 +2245,17 @@ fn handle_size() -> (f32, f32) {
             );
             let len = ((span / content.x) * span).clamp(24.0, span);
             let x = origin.x + (off / maxs) * (span - len);
-            let hr = Rect::from_min_max(
-                Pos2::new(x, cy - w * 0.5),
-                Pos2::new(x + len, cy + w * 0.5),
+            let hr =
+                Rect::from_min_max(Pos2::new(x, cy - w * 0.5), Pos2::new(x + len, cy + w * 0.5));
+            p.rect_filled(
+                hr,
+                w * 0.5,
+                if resp.hovered() || resp.dragged() {
+                    hot
+                } else {
+                    idle
+                },
             );
-            p.rect_filled(hr, w * 0.5, if resp.hovered() || resp.dragged() { hot } else { idle });
             if resp.dragged() {
                 let d = resp.drag_delta().x;
                 let travel = (span - len).max(1.0);
@@ -2203,7 +2266,8 @@ fn handle_size() -> (f32, f32) {
                 ui.ctx().request_repaint();
             } else if resp.clicked() {
                 if let Some(q) = resp.interact_pointer_pos() {
-                    let frac = ((q.x - origin.x - len * 0.5) / (span - len).max(1.0)).clamp(0.0, 1.0);
+                    let frac =
+                        ((q.x - origin.x - len * 0.5) / (span - len).max(1.0)).clamp(0.0, 1.0);
                     self.grid_seek = Some(Vec2::new(
                         frac * maxs,
                         self.grid_seek.map(|s| s.y).unwrap_or(self.grid_scroll.y),
@@ -2249,8 +2313,14 @@ fn handle_size() -> (f32, f32) {
         if y + h > panel.max.y - 2.0 {
             y = anchor.min.y - 2.0 - h;
         }
-        x = x.clamp(panel.min.x + 2.0, (panel.max.x - w - 2.0).max(panel.min.x + 2.0));
-        y = y.clamp(panel.min.y + 2.0, (panel.max.y - h - 2.0).max(panel.min.y + 2.0));
+        x = x.clamp(
+            panel.min.x + 2.0,
+            (panel.max.x - w - 2.0).max(panel.min.x + 2.0),
+        );
+        y = y.clamp(
+            panel.min.y + 2.0,
+            (panel.max.y - h - 2.0).max(panel.min.y + 2.0),
+        );
         let box_rect = Rect::from_min_size(Pos2::new(x, y), Vec2::new(w, h));
 
         let p = ui.painter();
@@ -2291,9 +2361,8 @@ fn handle_size() -> (f32, f32) {
             }
         }
 
-        let clicked_out = clicking
-            && pass_guard
-            && !ptr.map(|pt| box_rect.contains(pt)).unwrap_or(false);
+        let clicked_out =
+            clicking && pass_guard && !ptr.map(|pt| box_rect.contains(pt)).unwrap_or(false);
         if act.is_none() && (clicked_out || esc) {
             self.tile_menu = None;
             self.group_menu = None;
@@ -2395,7 +2464,11 @@ fn handle_size() -> (f32, f32) {
         }
         if let Some(d) = &self.group_draft {
             let nm: String = d.name.chars().take(GROUP_NAME_MAX).collect();
-            let nm = if nm.trim().is_empty() { "常用".to_string() } else { nm };
+            let nm = if nm.trim().is_empty() {
+                "常用".to_string()
+            } else {
+                nm
+            };
             let (fg, tag) = (d.fg, d.tag_bg);
             if let Some(g) = self.cfg.groups.get_mut(d.idx) {
                 g.name = nm;
@@ -2569,10 +2642,7 @@ fn handle_size() -> (f32, f32) {
                     let cap = platform::capture_rect(x, y, w, h);
                     self.end_shot();
                     if let Some(c) = cap {
-                        let img = egui::ColorImage::from_rgba_unmultiplied(
-                            [c.w, c.h],
-                            &c.rgba,
-                        );
+                        let img = egui::ColorImage::from_rgba_unmultiplied([c.w, c.h], &c.rgba);
                         self.copy_clip(&img);
                         if save {
                             // 保存 = 弹系统「另存为」，由用户自己选路径（文件格式按扩展名走）
@@ -2589,7 +2659,8 @@ fn handle_size() -> (f32, f32) {
                                         if ok {
                                             format!("已保存到 {path}，并复制到剪贴板")
                                         } else {
-                                            "保存失败（路径不可写？），图片已复制到剪贴板".to_string()
+                                            "保存失败（路径不可写？），图片已复制到剪贴板"
+                                                .to_string()
                                         },
                                         t,
                                     ));
@@ -2620,7 +2691,6 @@ fn handle_size() -> (f32, f32) {
 }
 
 // ---------------- eframe 接口 ----------------
-
 
 impl eframe::App for App {
     /// 窗口清屏色一律透明：底色/壁纸由面板自己按「背景透明度」画，
@@ -2703,10 +2773,7 @@ impl eframe::App for App {
             if let Some(f) = flag {
                 if f.exists() {
                     let _ = std::fs::remove_file(&f);
-                    self.dlog(&format!(
-                        "tray-poke: 模拟点托盘 cfg.pos={:?}",
-                        self.cfg.pos
-                    ));
+                    self.dlog(&format!("tray-poke: 模拟点托盘 cfg.pos={:?}", self.cfg.pos));
                     platform::wake_existing();
                 }
             }
@@ -2994,7 +3061,11 @@ fn paint_pill_h(
 
 /// 标签条两端的翻页箭头（竖版是上/下，横版是左/右）
 fn paint_arrow(p: &egui::Painter, r: Rect, vertical: bool, back: bool, enabled: bool) {
-    p.rect_filled(r, 4.0, Color32::from_white_alpha(if enabled { 30 } else { 12 }));
+    p.rect_filled(
+        r,
+        4.0,
+        Color32::from_white_alpha(if enabled { 30 } else { 12 }),
+    );
     let c = r.center();
     let col = if enabled {
         Color32::from_rgb(210, 222, 240)
@@ -3045,7 +3116,8 @@ fn click_in(ui: &Ui, rect: Rect) -> bool {
 }
 
 /// 磁块备注的浮层提示：贴在磁块上方（放不下就下方），并限制在面板内
-fn draw_tip(ui: &Ui, anchor: Rect, text: &str) {    let panel = ui.max_rect();
+fn draw_tip(ui: &Ui, anchor: Rect, text: &str) {
+    let panel = ui.max_rect();
     let max_w = (panel.width() - 12.0).max(90.0).min(260.0);
     let p = ui.painter();
     let galley = p.layout(
@@ -3062,8 +3134,14 @@ fn draw_tip(ui: &Ui, anchor: Rect, text: &str) {    let panel = ui.max_rect();
     if y < panel.min.y + 3.0 {
         y = anchor.max.y + 5.0;
     }
-    x = x.clamp(panel.min.x + 3.0, (panel.max.x - w - 3.0).max(panel.min.x + 3.0));
-    y = y.clamp(panel.min.y + 3.0, (panel.max.y - h - 3.0).max(panel.min.y + 3.0));
+    x = x.clamp(
+        panel.min.x + 3.0,
+        (panel.max.x - w - 3.0).max(panel.min.x + 3.0),
+    );
+    y = y.clamp(
+        panel.min.y + 3.0,
+        (panel.max.y - h - 3.0).max(panel.min.y + 3.0),
+    );
     let box_rect = Rect::from_min_size(Pos2::new(x, y), Vec2::new(w, h));
     p.rect_filled(
         box_rect.translate(Vec2::new(0.0, 2.0)),
@@ -3118,11 +3196,7 @@ fn auto_label(a: &Action) -> String {
 /// 手绘三个点（"⋯" 在系统黑体里缺字，只能自己画）
 fn dots3(p: &egui::Painter, c: Pos2) {
     for k in -1..=1 {
-        p.circle_filled(
-            Pos2::new(c.x + k as f32 * 4.6, c.y),
-            1.7,
-            Color32::WHITE,
-        );
+        p.circle_filled(Pos2::new(c.x + k as f32 * 4.6, c.y), 1.7, Color32::WHITE);
     }
 }
 
@@ -3294,7 +3368,11 @@ fn build_fonts(keys: &[String]) -> (egui::FontDefinitions, Vec<String>) {
     }
     if cjk_ok {
         for fam in [egui::FontFamily::Proportional, egui::FontFamily::Monospace] {
-            fonts.families.entry(fam).or_default().push("cjk".to_owned());
+            fonts
+                .families
+                .entry(fam)
+                .or_default()
+                .push("cjk".to_owned());
         }
     }
     for k in keys {
@@ -3321,4 +3399,3 @@ fn family_of(key: &str) -> egui::FontFamily {
         egui::FontFamily::Name(key.to_owned().into())
     }
 }
-
