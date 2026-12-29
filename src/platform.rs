@@ -1060,11 +1060,13 @@ pub fn raise_window(h: Handle) {
 /// 表现为「关闭按钮背后还有一块旧按钮」这类若隐若现的残留。
 pub fn force_redraw(h: Handle) {
     unsafe {
+        // 不要 RDW_ERASE：GL 客户区每帧自己 clear 全屏，让 Windows 先擦一遍背景
+        // 只会把窗口擦成一帧底色（拖动时矩形每帧都变、这里每帧被调用，看着就是"边框闪"）。
         RedrawWindow(
             h,
             std::ptr::null(),
             std::ptr::null_mut(),
-            RDW_INVALIDATE | RDW_ERASE | RDW_FRAME | RDW_ALLCHILDREN,
+            RDW_INVALIDATE | RDW_FRAME | RDW_ALLCHILDREN,
         );
     }
 }

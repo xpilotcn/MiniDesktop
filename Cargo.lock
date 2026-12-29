@@ -1059,7 +1059,7 @@ dependencies = [
 
 [[package]]
 name = "minidesktop"
-version = "0.9.19"
+version = "0.9.20"
 dependencies = [
  "arboard",
  "eframe",

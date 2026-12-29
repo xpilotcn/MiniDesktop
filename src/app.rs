@@ -677,9 +677,12 @@ impl App {
             self.saved_pos = Some((x, y));
             self.pin_pos = Some((x, y));
             self.pin_until = self.now(ctx) + 0.5;
-            // 只有在「锁定置顶」时才自动收起：不置顶的抓手条会被别的窗口盖住，
-            // 鼠标摸不到就再也展不开面板（0.9.14 的消失 bug）。
-            if self.edge_hide_active() {
+            // 用户自己拖到边缘松手 = 明确的收起意图，未锁定置顶时也照做：
+            // 抓手条在 retract() 里会强制进 TOPMOST 组，15×40 的小条不会被盖住、
+            // 也不挡别的窗口，摸得到就一定能唤回面板（0.9.14 的消失 bug 不会复现）。
+            // 而 dock_tick 里"鼠标一离开就自动收"那条仍只在锁定置顶时生效，
+            // 免得面板没置顶时鼠标一移开就被收成小条。
+            if self.cfg.edge_hide {
                 self.retract(ctx);
             }
         } else {
@@ -806,7 +809,9 @@ impl App {
         // 只在变化那一帧重绘，不会持续重画。
         let (rwl, rwt, rww, rwh) = platform::window_rect(h);
         let now_rect = (rwl, rwt, rww, rwh);
-        if self.placed && self.last_rect != Some(now_rect) {
+        // 拖动窗口时矩形每帧都在变，这一路不必跟：窗口本来就在跟着鼠标重绘，
+        // 每帧再强刷一次只会让 GL 画面抖一下（表现为拖动中背景/边框闪）。
+        if self.placed && self.win_drag.is_none() && self.last_rect != Some(now_rect) {
             self.last_rect = Some(now_rect);
             self.dlog(&format!("guard: rect -> {:?}, 强制重绘", now_rect));
             platform::force_redraw(h);
