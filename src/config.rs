@@ -931,3 +931,244 @@ pub fn font_label(key: &str) -> &'static str {
         .map(|(_, l, _)| *l)
         .unwrap_or("默认（黑体）")
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn base() -> Config {
+        Config::default()
+    }
+
+    fn group_with(n: usize) -> Group {
+        let mut g = Group::default();
+        g.tiles = (0..n).map(|_| Tile::default()).collect();
+        g
+    }
+
+    // ---------- fixup：旧配置兼容 ----------
+
+    #[test]
+    fn fixup_fills_tile_w_h_from_tile_size() {
+        let mut c = base();
+        c.tile_size = 100.0;
+        c.tile_w = 0.0;
+        c.tile_h = 0.0;
+        c.fixup();
+        assert_eq!(c.tile_w, 100.0);
+        assert_eq!(c.tile_h, 100.0);
+        assert_eq!(c.tile_size, 100.0, "tile_size 应该回写成 tile_w");
+    }
+
+    #[test]
+    fn fixup_clamps_out_of_range_values() {
+        let mut c = base();
+        c.cols = 0;
+        c.rows = 99;
+        c.tile_w = 9999.0;
+        c.tile_h = 1.0;
+        c.tile_radius = 999.0;
+        c.tile_gap = 999.0;
+        c.panel_pad = -5.0;
+        c.font_size = 999.0;
+        c.group_font_size = 1.0;
+        c.fixup();
+        assert_eq!(c.cols, 1);
+        assert_eq!(c.rows, 30);
+        assert_eq!(c.tile_w, 220.0);
+        assert_eq!(c.tile_h, 36.0);
+        assert_eq!(c.tile_radius, 60.0);
+        assert_eq!(c.tile_gap, 40.0);
+        assert_eq!(c.panel_pad, 0.0);
+        assert_eq!(c.font_size, 50.0);
+        assert_eq!(c.group_font_size, 15.0, "低于 8 时回落到默认 15");
+    }
+
+    #[test]
+    fn fixup_migrates_legacy_bg_alpha() {
+        // 口径（用户 2026-12 定的）：bg_transparency 0 = 全透明，100 = 不透明，
+        // 方向与旧版 bg_alpha（0-255 不透明度）一致，所以是线性同比缩放。
+        let mut c = base();
+        c.bg_alpha_legacy = Some(255);
+        c.fixup();
+        assert_eq!(c.bg_transparency, 100, "255 = 完全不透明 → 100");
+        assert!(c.bg_alpha_legacy.is_none(), "迁移完要 take 掉");
+
+        let mut c2 = base();
+        c2.bg_alpha_legacy = Some(0);
+        c2.fixup();
+        assert_eq!(c2.bg_transparency, 0, "0 = 全透明 → 0");
+
+        let mut c3 = base();
+        c3.bg_alpha_legacy = Some(128);
+        c3.fixup();
+        assert_eq!(c3.bg_transparency, 50, "128/255 ≈ 一半 → 50");
+    }
+
+    #[test]
+    fn fixup_keeps_transparency_in_range() {
+        let mut c = base();
+        c.bg_transparency = 200;
+        c.fixup();
+        assert_eq!(c.bg_transparency, 100);
+    }
+
+    #[test]
+    fn fixup_detects_custom_tile_size() {
+        let mut c = base();
+        c.tile_custom = false;
+        c.tile_w = 100.0;
+        c.tile_h = 100.0;
+        c.fixup();
+        assert!(c.tile_custom, "非三个预设之一 → 自动当自定义");
+
+        let mut c2 = base();
+        c2.tile_custom = false;
+        c2.tile_w = 120.0;
+        c2.tile_h = 60.0;
+        c2.fixup();
+        assert!(!c2.tile_custom, "正好是卡片预设 → 不标自定义");
+    }
+
+    #[test]
+    fn fixup_repairs_groups() {
+        // 空分组 → 补一个
+        let mut c = base();
+        c.groups.clear();
+        c.fixup();
+        assert_eq!(c.groups.len(), 1);
+
+        // 名字超长截断、纯空格兜底、active_group 越界归零
+        let mut g = Group::default();
+        g.name = "一二三四五六七".into();
+        let mut c2 = base();
+        c2.groups = vec![g];
+        c2.active_group = 9;
+        c2.fixup();
+        assert_eq!(c2.active_group, 0);
+        assert_eq!(c2.groups[0].name.chars().count(), GROUP_NAME_MAX);
+
+        let mut blank = Group::default();
+        blank.name = "   ".into();
+        let mut c3 = base();
+        c3.groups = vec![blank];
+        c3.fixup();
+        assert_eq!(c3.groups[0].name, "常用");
+    }
+
+    #[test]
+    fn fixup_trims_tile_label() {
+        let mut t = Tile::default();
+        t.label = "0123456789ABC".into();
+        let mut g = Group::default();
+        g.tiles = vec![t];
+        let mut c = base();
+        c.groups = vec![g];
+        c.fixup();
+        assert_eq!(c.groups[0].tiles[0].label.chars().count(), TILE_NAME_MAX);
+    }
+
+    // ---------- panel_size：面板必须装得下内容 ----------
+
+    #[test]
+    fn vertical_width_is_pad_plus_strip_plus_grid() {
+        let mut c = base();
+        c.layout = Layout::Vertical;
+        let (w, _) = c.panel_size();
+        let expect = c.panel_pad * 2.0 + c.strip_w() + MID_GAP + c.view_w();
+        assert!((w - expect).abs() < 0.01, "w={w} expect={expect}");
+    }
+
+    #[test]
+    fn vertical_height_always_fits_grid() {
+        // 这是 0.9.10 修过的坑：面板高度必须 >= 网格高度 + 标题行 + 上下留白
+        let mut c = base();
+        c.layout = Layout::Vertical;
+        for n in [1usize, 3, 7, 15] {
+            c.groups = vec![group_with(n)];
+            let (_, h) = c.panel_size();
+            let need = c.view_h() + TITLE_H + VPAD;
+            assert!(h >= need, "n={n} h={h} need={need}");
+        }
+    }
+
+    #[test]
+    fn pad_only_shifts_both_sides() {
+        let mut c = base();
+        c.layout = Layout::Vertical;
+        c.panel_pad = 5.0;
+        let (w1, _) = c.panel_size();
+        c.panel_pad = 15.0;
+        let (w2, _) = c.panel_size();
+        assert!((w2 - w1 - 20.0).abs() < 0.01, "边距 +10 应该让宽度 +20");
+    }
+
+    #[test]
+    fn one_more_row_adds_one_tile_plus_gap() {
+        let mut c = base();
+        c.layout = Layout::Vertical;
+        c.cols = 2;
+        c.rows = 10;
+        c.groups = vec![group_with(2)]; // + 号槽 → 2 行
+        let (_, h2) = c.panel_size();
+        c.groups = vec![group_with(4)]; // 3 行... 4+1=5 → 3 行
+        let (_, h3) = c.panel_size();
+        let step = c.tile_h + c.tile_gap;
+        assert!((h3 - h2).abs() < 0.01 || (h3 - h2 - step).abs() < 0.01);
+    }
+
+    #[test]
+    fn vertical_caps_at_ten_rows_with_bar() {
+        let mut c = base();
+        c.layout = Layout::Vertical;
+        c.cols = 1;
+        c.rows = 10;
+        c.groups = vec![group_with(20)];
+        assert_eq!(c.view_rows(), GRID_MAX_ROWS, "一屏最多 10 行");
+        assert!(c.need_vbar(), "超出 10 行必须出竖向滚动条");
+        // 竖向滚动条占的是宽度那条窄通道，高度不额外加
+        let (w, h) = c.panel_size();
+        let expect_h = c.view_h() + c.panel_pad + TITLE_H + VPAD * 3.0;
+        assert!((h - expect_h).abs() < 0.01, "h={h} expect={expect_h}");
+        let expect_w = c.panel_pad * 2.0 + c.strip_w() + MID_GAP + c.view_w() + GRID_BAR;
+        assert!((w - expect_w).abs() < 0.01, "w={w} expect={expect_w}");
+    }
+
+    #[test]
+    fn horizontal_caps_at_ten_cols_with_bar() {
+        let mut c = base();
+        c.layout = Layout::Horizontal;
+        c.cols = 12;
+        c.rows = 10;
+        c.groups = vec![group_with(11)];
+        assert_eq!(c.view_cols(), GRID_MAX_COLS);
+        assert!(c.need_hbar());
+        let (w, _) = c.panel_size();
+        let expect = c.view_w() + c.panel_pad * 2.0 + GRID_BAR;
+        assert!((w - expect).abs() < 0.01, "w={w} expect={expect}");
+    }
+
+    #[test]
+    fn horizontal_height_ignores_vertical_strip_stack() {
+        // 0.9.10 修的另一个坑：横版面板高度不能被竖版"标签列堆叠高度"撑高
+        let mut c = base();
+        c.layout = Layout::Horizontal;
+        c.cols = 12;
+        c.groups = vec![group_with(11)];
+        let (_, h) = c.panel_size();
+        let expect = c.tile_h + c.panel_pad + TITLE_H.max(c.strip_h()) + VPAD * 3.0;
+        assert!((h - expect).abs() < 0.01, "h={h} expect={expect}");
+        assert!(h < 200.0, "横版单行不该有几百像素的空白，h={h}");
+    }
+
+    #[test]
+    fn view_size_matches_grid_for_one_screen() {
+        let mut c = base();
+        c.cols = 2;
+        c.groups = vec![group_with(3)];
+        // 4 个槽 / 2 列 = 2 行
+        assert_eq!(c.grid_rows(), 2);
+        let expect_h = 2.0 * c.tile_h + c.tile_gap;
+        assert!((c.view_h() - expect_h).abs() < 0.01);
+    }
+}

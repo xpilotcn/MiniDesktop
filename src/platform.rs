@@ -1131,3 +1131,53 @@ pub fn set_autostart(enable: bool) -> bool {
         ok
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::parse_hotkey;
+    use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
+        MOD_ALT, MOD_CONTROL, MOD_SHIFT, MOD_WIN,
+    };
+
+    #[test]
+    fn parses_default_style_combo() {
+        let (m, vk) = parse_hotkey("Ctrl+Alt+D").expect("Ctrl+Alt+D 必须能解析");
+        assert_eq!(m, MOD_CONTROL | MOD_ALT);
+        assert_eq!(vk, 'D' as u32, "主键要转成大写 VK 码");
+    }
+
+    #[test]
+    fn tolerant_to_case_and_aliases() {
+        let (m, vk) = parse_hotkey("control+SHIFT+x").unwrap();
+        assert_eq!(m, MOD_CONTROL | MOD_SHIFT);
+        assert_eq!(vk, 'X' as u32);
+
+        let (m2, vk2) = parse_hotkey(" alt + win + 1 ").unwrap();
+        assert_eq!(m2, MOD_ALT | MOD_WIN);
+        assert_eq!(vk2, '1' as u32);
+    }
+
+    #[test]
+    fn rejects_input_without_a_main_key() {
+        assert!(parse_hotkey("").is_none());
+        assert!(
+            parse_hotkey("Ctrl+Alt+").is_none(),
+            "只有修饰键不算合法热键"
+        );
+    }
+
+    #[test]
+    fn config_default_hotkeys_are_parseable() {
+        let c = crate::config::Config::default();
+        assert!(
+            parse_hotkey(&c.hotkey_toggle).is_some(),
+            "默认显示/隐藏热键 {} 解析失败",
+            c.hotkey_toggle
+        );
+        assert!(
+            parse_hotkey(&c.hotkey_shot).is_some(),
+            "默认截图热键 {} 解析失败",
+            c.hotkey_shot
+        );
+    }
+}

@@ -5,6 +5,7 @@ mod app;
 mod bg;
 mod config;
 mod dialogs;
+mod geom;
 mod palette;
 mod platform;
 mod shot;

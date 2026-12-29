@@ -1666,20 +1666,9 @@ impl App {
             }
         });
         if let Some(dr) = drop_box {
-            let mut best: Option<(usize, f32)> = None;
-            for (i, r) in self.strip_pills.iter() {
-                let it = r.intersect(dr);
-                if it.is_positive() {
-                    let ratio = it.area() / r.area().max(1.0);
-                    if best.map(|(_, b)| ratio > b).unwrap_or(true) {
-                        best = Some((*i, ratio));
-                    }
-                }
-            }
-            if let Some((i, _)) = best {
-                // 不设比例闸门：碰到就亮，避免"已经压上去了却没反应"
-                self.strip_drop = Some(i);
-            }
+            // 判定逻辑抽到 geom::pick_drop_target（纯函数 + 单测）；
+            // 口径不变：不设比例闸门，碰上就亮，多个候选取占比最高的。
+            self.strip_drop = crate::geom::pick_drop_target(dr, &self.strip_pills);
             if let Some(i) = self.strip_drop {
                 if let Some(r) = self
                     .strip_pills
