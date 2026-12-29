@@ -119,7 +119,7 @@ pub(crate) fn snap_zone(wl: i32, wt: i32, ww: i32, wh: i32) -> Option<Dock> {
 }
 
 #[derive(Clone, Copy, PartialEq)]
-enum Stage {
+pub(crate) enum Stage {
     Idle,
     Hiding { at: f64 },
     Active,

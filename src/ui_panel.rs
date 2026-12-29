@@ -140,6 +140,10 @@ impl App {
         let mut strip_right = bg.min.x;
 
         let mut hide = false;
+        // 标题行整体压缩：全局 interact_size.y 是 34（给设置窗里的表单控件用），
+        // 它会把这一行硬撑到 34+9，改 strip_h/按钮尺寸都没用。这里只在标题行内压到 18。
+        let old_interact = ui.spacing().interact_size.y;
+        ui.spacing_mut().interact_size.y = 18.0;
         ui.horizontal(|ui| {
             // 横版：标签条提升到标题行，与右侧的设置/关闭同一高度
             if self.cfg.layout == Layout::Horizontal {
@@ -147,8 +151,8 @@ impl App {
                 strip_right = ui.min_rect().max.x;
             }
             ui.with_layout(UiLayout::right_to_left(Align::Center), |ui| {
-                // 关闭 → 收进托盘
-                let (xr, xresp) = ui.allocate_exact_size(Vec2::new(24.0, 20.0), Sense::click());
+                // 关闭 → 收进托盘（0.9.17 标题行压缩：按钮框 24×16，图标按 0.8 缩）
+                let (xr, xresp) = ui.allocate_exact_size(Vec2::new(24.0, 16.0), Sense::click());
                 let xc = if xresp.hovered() {
                     Color32::from_rgb(255, 150, 150)
                 } else {
@@ -156,18 +160,18 @@ impl App {
                 };
                 if xresp.hovered() {
                     ui.painter()
-                        .circle_filled(xr.center(), 8.0, Color32::from_white_alpha(30));
+                        .circle_filled(xr.center(), 6.5, Color32::from_white_alpha(30));
                 }
-                let r = 4.2;
+                let r = 3.4;
                 let p = ui.painter();
                 let cc = xr.center();
                 p.line_segment(
                     [Pos2::new(cc.x - r, cc.y - r), Pos2::new(cc.x + r, cc.y + r)],
-                    Stroke::new(1.6, xc),
+                    Stroke::new(1.5, xc),
                 );
                 p.line_segment(
                     [Pos2::new(cc.x + r, cc.y - r), Pos2::new(cc.x - r, cc.y + r)],
-                    Stroke::new(1.6, xc),
+                    Stroke::new(1.5, xc),
                 );
                 if xresp.clicked() || click_in(ui, xr) {
                     hide = true;
@@ -177,11 +181,11 @@ impl App {
                 // 置顶锁定（图钉）：实心 = 锁在最顶层，空心 = 普通窗口，点一下切换。
                 // 放在「设置」和「关闭」之间，既在窗口控制那一侧，又离关闭钮留了一格。
                 let (toprect, topresp) =
-                    ui.allocate_exact_size(Vec2::new(24.0, 20.0), Sense::click());
+                    ui.allocate_exact_size(Vec2::new(24.0, 16.0), Sense::click());
                 if topresp.hovered() {
                     ui.painter().circle_filled(
                         toprect.center(),
-                        8.0,
+                        6.5,
                         Color32::from_white_alpha(30),
                     );
                 }
@@ -195,22 +199,22 @@ impl App {
                 };
                 let ctr = toprect.center();
                 let p = ui.painter();
-                // 钉帽：上窄下宽的梯形
+                // 钉帽：上窄下宽的梯形（0.9.17 随标题行压缩到 0.8 比例）
                 let hat = vec![
-                    Pos2::new(ctr.x - 3.6, ctr.y - 6.2),
-                    Pos2::new(ctr.x + 3.6, ctr.y - 6.2),
-                    Pos2::new(ctr.x + 4.8, ctr.y - 1.8),
-                    Pos2::new(ctr.x - 4.8, ctr.y - 1.8),
+                    Pos2::new(ctr.x - 2.9, ctr.y - 5.0),
+                    Pos2::new(ctr.x + 2.9, ctr.y - 5.0),
+                    Pos2::new(ctr.x + 3.8, ctr.y - 1.4),
+                    Pos2::new(ctr.x - 3.8, ctr.y - 1.4),
                 ];
                 if locked {
                     p.add(egui::Shape::convex_polygon(hat, tpc, Stroke::NONE));
                 } else {
-                    p.add(egui::Shape::closed_line(hat, Stroke::new(1.5, tpc)));
+                    p.add(egui::Shape::closed_line(hat, Stroke::new(1.3, tpc)));
                 }
                 // 针
                 p.line_segment(
-                    [Pos2::new(ctr.x, ctr.y - 1.8), Pos2::new(ctr.x, ctr.y + 7.0)],
-                    Stroke::new(1.7, tpc),
+                    [Pos2::new(ctr.x, ctr.y - 1.4), Pos2::new(ctr.x, ctr.y + 5.6)],
+                    Stroke::new(1.4, tpc),
                 );
                 if topresp.clicked() || click_in(ui, toprect) {
                     self.cfg.always_on_top = !self.cfg.always_on_top;
@@ -231,7 +235,7 @@ impl App {
                 }
                 ui.add_space(2.0);
 
-                let (rect, resp) = ui.allocate_exact_size(Vec2::new(24.0, 20.0), Sense::click());
+                let (rect, resp) = ui.allocate_exact_size(Vec2::new(24.0, 16.0), Sense::click());
                 let c = if resp.hovered() {
                     Color32::from_rgb(235, 240, 250)
                 } else {
@@ -240,8 +244,8 @@ impl App {
                 let p = ui.painter();
                 let ctr = rect.center();
                 // 六角螺母 + 中心圆孔：闭合多边形轮廓，和左边「太阳/月亮」的放射状图案不是一套形状，
-                // 24×20 的小框里也不会糊成一团（旧的圆环+8 根放射齿会被看成太阳）
-                let r_out = 7.0;
+                // 小框里也不会糊成一团（旧的圆环+8 根放射齿会被看成太阳）
+                let r_out = 5.6;
                 let hex: Vec<Pos2> = (0..6)
                     .map(|k| {
                         let a =
@@ -249,8 +253,8 @@ impl App {
                         Pos2::new(ctr.x + a.cos() * r_out, ctr.y + a.sin() * r_out)
                     })
                     .collect();
-                p.add(egui::Shape::closed_line(hex, Stroke::new(1.6, c)));
-                p.circle_stroke(ctr, 3.0, Stroke::new(1.6, c));
+                p.add(egui::Shape::closed_line(hex, Stroke::new(1.5, c)));
+                p.circle_stroke(ctr, 2.4, Stroke::new(1.5, c));
                 if resp.clicked() || click_in(ui, rect) {
                     if !self.settings_open {
                         // 记住打开时的那一刻配置，点「关闭」要能整体回滚
@@ -261,10 +265,10 @@ impl App {
 
                 // 主题切换按钮：放在齿轮左边，一眼能看出点它会切到哪边
                 ui.add_space(2.0);
-                let (trect, tresp) = ui.allocate_exact_size(Vec2::new(24.0, 20.0), Sense::click());
+                let (trect, tresp) = ui.allocate_exact_size(Vec2::new(24.0, 16.0), Sense::click());
                 if tresp.hovered() {
                     ui.painter()
-                        .circle_filled(trect.center(), 8.0, Color32::from_white_alpha(30));
+                        .circle_filled(trect.center(), 6.5, Color32::from_white_alpha(30));
                 }
                 let tc = if tresp.hovered() {
                     Color32::from_rgb(255, 226, 150)
@@ -275,23 +279,23 @@ impl App {
                 let p = ui.painter();
                 if self.cfg.theme.is_dark() {
                     // 当前深色 → 画太阳（点了变浅色）
-                    let r = 3.4;
+                    let r = 2.7;
                     p.circle_filled(ctr, r, tc);
                     for k in 0..8 {
                         let a = std::f32::consts::TAU * (k as f32) / 8.0;
                         let (s, co) = (a.sin(), a.cos());
                         p.line_segment(
                             [
-                                Pos2::new(ctr.x + co * (r + 1.6), ctr.y + s * (r + 1.6)),
-                                Pos2::new(ctr.x + co * (r + 3.4), ctr.y + s * (r + 3.4)),
+                                Pos2::new(ctr.x + co * (r + 1.3), ctr.y + s * (r + 1.3)),
+                                Pos2::new(ctr.x + co * (r + 2.7), ctr.y + s * (r + 2.7)),
                             ],
-                            Stroke::new(1.5, tc),
+                            Stroke::new(1.4, tc),
                         );
                     }
                 } else {
                     // 当前浅色 → 画月亮（点了变深色）
-                    p.circle_stroke(ctr, 5.2, Stroke::new(1.5, tc));
-                    p.circle_filled(Pos2::new(ctr.x + 2.6, ctr.y - 1.6), 4.6, self.panel_bg());
+                    p.circle_stroke(ctr, 4.2, Stroke::new(1.4, tc));
+                    p.circle_filled(Pos2::new(ctr.x + 2.1, ctr.y - 1.3), 3.7, self.panel_bg());
                 }
                 if tresp.clicked() || click_in(ui, trect) {
                     self.cfg.theme.toggle();
@@ -303,10 +307,10 @@ impl App {
 
                 // 新增磁块按钮：在主题按钮左边，和网格末尾的「+」槽同一套流程
                 ui.add_space(2.0);
-                let (prect, presp) = ui.allocate_exact_size(Vec2::new(24.0, 20.0), Sense::click());
+                let (prect, presp) = ui.allocate_exact_size(Vec2::new(24.0, 16.0), Sense::click());
                 if presp.hovered() {
                     ui.painter()
-                        .circle_filled(prect.center(), 8.0, Color32::from_white_alpha(30));
+                        .circle_filled(prect.center(), 6.5, Color32::from_white_alpha(30));
                 }
                 let pc = if presp.hovered() {
                     Color32::from_rgb(150, 240, 190)
@@ -314,21 +318,23 @@ impl App {
                     Color32::from_white_alpha(150)
                 };
                 let ctr = prect.center();
-                let r = 4.6;
+                let r = 3.7;
                 let p = ui.painter();
                 p.line_segment(
                     [Pos2::new(ctr.x - r, ctr.y), Pos2::new(ctr.x + r, ctr.y)],
-                    Stroke::new(1.7, pc),
+                    Stroke::new(1.5, pc),
                 );
                 p.line_segment(
                     [Pos2::new(ctr.x, ctr.y - r), Pos2::new(ctr.x, ctr.y + r)],
-                    Stroke::new(1.7, pc),
+                    Stroke::new(1.5, pc),
                 );
                 if presp.clicked() || click_in(ui, prect) {
                     self.start_add_tile();
                 }
             });
         });
+
+        ui.spacing_mut().interact_size.y = old_interact;
 
         // 标题行与内容之间、以及横版下标签条与磁块之间：用左右边距 pad
         // 标签条与磁块之间的横向留白固定为 MID_GAP，这样调左右边距只会让两侧边框同步增减

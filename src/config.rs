@@ -667,9 +667,9 @@ impl Config {
         (self.group_fs() + 11.0).max(24.0)
     }
 
-    /// 横版分组条高度
+    /// 横版分组条高度（0.9.17：再压一档，15 号字配 24 高）
     pub fn strip_h(&self) -> f32 {
-        (self.group_fs() + 15.0).max(28.0)
+        (self.group_fs() + 9.0).max(22.0)
     }
 
     /// 网格内容行数：放下所有磁块（含末尾 + 槽）实际需要的行数。
@@ -828,10 +828,9 @@ pub const GRID_MAX_COLS: usize = 10;
 /// 滚动条占用的窄通道宽度（自绘滚动条画在这里）
 pub const GRID_BAR: f32 = 10.0;
 /// 面板标题行（齿轮/关闭那一行）占的高度
-/// 标题行（右上角 ＋ / 主题 / 齿轮 / 关闭 那一排）的真实高度。
-/// 之前写 24 比实际小 9px，导致按公式算出来的面板高度永远差一截，
-/// 最后一行磁块被面板底边裁掉；这里改成实测的 33，与 runtime 测到的 grid_off 一致。
-pub const TITLE_H: f32 = 33.0;
+/// 0.9.17：标题行按行内 interact_size=18 压缩后，实际占位 = 标签条 24 + 间距 9，
+/// 公式里按 24 算下限，真实高度由 ui_grid 实测的 grid_off 兜底（不会再裁磁块）。
+pub const TITLE_H: f32 = 24.0;
 /// 分组标签条与磁块之间的固定留白（不随左右边距变化）
 pub const MID_GAP: f32 = 6.0;
 
@@ -845,12 +844,12 @@ pub const STRIP_MAX_V: usize = 10;
 pub const STRIP_MAX_H: usize = 3;
 /// 标签之间的间隙
 pub const STRIP_GAP: f32 = 4.0;
-/// 滚动箭头按钮的边长
-pub const STRIP_ARROW: f32 = 18.0;
+/// 滚动箭头按钮的边长（0.9.17 随标题行压缩）
+pub const STRIP_ARROW: f32 = 16.0;
 /// 竖版"+"占位的大小
 pub const STRIP_ADD_V: f32 = 26.0;
-/// 横版"+"占位的宽度
-pub const STRIP_ADD_H: f32 = 26.0;
+/// 横版"+"占位的宽度（0.9.17 随标签条压窄）
+pub const STRIP_ADD_H: f32 = 22.0;
 
 /// 磁块尺寸预设：大 / 小 / 卡片
 pub const PRESET_SIZES: [(f32, f32); 3] = [(120.0, 120.0), (80.0, 80.0), (120.0, 60.0)];
