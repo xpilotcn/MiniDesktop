@@ -10,6 +10,10 @@ use crate::config::{Tile, GRID_BAR, TILE_NAME_MAX};
 use crate::dialogs::TileDraft;
 use crate::ui_common::*;
 
+/// 空白磁块 / 预览块的底板透明度比例（0.9.25）：磁块色压到 25%，
+/// 既和实心磁块分得开，也和网格末尾那块全透明的「＋」槽形成对比
+const BLANK_BG_RATIO: f32 = 0.25;
+
 impl App {
     /// 画一块磁块（底板 + 动效 + 居中文字），返回实际画出来的视觉矩形。
     /// 网格里的常驻块、拖动时跟手的幽灵块都走这一条路，保证长得一模一样。
@@ -74,6 +78,8 @@ impl App {
         let mut run: Option<usize> = None;
         let mut menu: Option<(usize, Rect)> = None;
         let mut add = false;
+        // 0.9.25：空白磁块 / 预览块中心的「−」被点中，等于删掉这块（预览块 = 取消新增）
+        let mut del: Option<usize> = None;
         // 菜单开着的时候，磁贴本身的点击一律不响应，避免"点菜单顺带把磁贴跑了"
         let menu_busy = self.tile_menu.is_some() || self.group_menu.is_some();
         let mut ptr = ui.ctx().pointer_interact_pos();
@@ -153,6 +159,9 @@ impl App {
                                         } else {
                                             self.cfg.group().unwrap().tiles[idx].clone()
                                         };
+                                        // 0.9.25：空白磁块（没名字没动作）和未保存的预览块，
+                                        // 底板压到 25% 半透明，和网格末尾那个全透明的「＋」槽形成对比
+                                        let blank = !is_prev && t.is_blank();
                                         // 字号 / 字体 / 粗体统一走全局设置，磁块不再单独设置
                                         let fx = self.cfg.hover_fx;
                                         let held = resp.hovered() || resp.dragged();
@@ -184,10 +193,15 @@ impl App {
                                             );
                                             rect
                                         } else {
+                                            let faded = if blank || is_prev {
+                                                Some(t.faded(BLANK_BG_RATIO))
+                                            } else {
+                                                None
+                                            };
                                             self.paint_tile_at(
                                                 ui.painter(),
                                                 rect,
-                                                &t,
+                                                faded.as_ref().unwrap_or(&t),
                                                 fx,
                                                 fx_t,
                                                 ui.ctx().pointer_hover_pos(),
@@ -227,17 +241,48 @@ impl App {
                                             );
                                             dots3(p, btn.center());
                                         }
-                                        if !is_prev && resp.clicked() && !menu_busy {
+                                        // 0.9.25：空白块 / 预览块正中心的「−」，线宽与长度对齐「＋」槽的 24px 十字，
+                                        // 热区也给 34×34，点一下就把这块删掉（预览块等于取消新增）
+                                        let minus_hot = if is_prev || blank {
+                                            let c = vis.center();
+                                            let hot = Rect::from_center_size(c, Vec2::splat(34.0));
+                                            let col =
+                                                Color32::from_white_alpha(if resp.hovered() {
+                                                    205
+                                                } else {
+                                                    160
+                                                });
+                                            ui.painter().line_segment(
+                                                [
+                                                    Pos2::new(c.x - 6.5, c.y),
+                                                    Pos2::new(c.x + 6.5, c.y),
+                                                ],
+                                                Stroke::new(2.4, col),
+                                            );
+                                            Some(hot)
+                                        } else {
+                                            None
+                                        };
+                                        if !menu_busy && resp.clicked() {
                                             let p = resp
                                                 .interact_pointer_pos()
                                                 .unwrap_or(rect.center());
-                                            if btn.contains(p) {
-                                                menu = Some((
-                                                    idx,
-                                                    Rect::from_min_size(btn.center(), Vec2::ZERO),
-                                                ));
-                                            } else {
-                                                run = Some(idx);
+                                            if let Some(hot) = minus_hot {
+                                                if hot.contains(p) {
+                                                    del = Some(idx);
+                                                }
+                                            } else if !is_prev {
+                                                if btn.contains(p) {
+                                                    menu = Some((
+                                                        idx,
+                                                        Rect::from_min_size(
+                                                            btn.center(),
+                                                            Vec2::ZERO,
+                                                        ),
+                                                    ));
+                                                } else {
+                                                    run = Some(idx);
+                                                }
                                             }
                                         }
                                         if !is_prev && resp.secondary_clicked() {
@@ -390,6 +435,19 @@ impl App {
                 let t = ui.ctx().input(|i| i.time);
                 self.msg = Some((e, t));
             }
+        }
+        // 0.9.25：点中空白块 / 预览块中心的「−」→ 直接删（预览块 = 取消这次新增）
+        if let Some(i) = del {
+            if i >= count {
+                self.tile_draft = None;
+            } else if let Some(g) = self.cfg.group_mut() {
+                if i < g.tiles.len() {
+                    g.tiles.remove(i);
+                }
+                self.cfg.save();
+            }
+            self.tile_menu = None;
+            ui.ctx().request_repaint();
         }
         if let Some(m) = menu {
             self.tile_menu = Some(m);

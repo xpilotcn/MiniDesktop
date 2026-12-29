@@ -177,6 +177,31 @@ impl Default for Tile {
     }
 }
 
+impl Tile {
+    /// 「空白磁块」：既没名字、动作里也没任何内容（0.9.25）。
+    /// 这种块点开是空的、跑不了任何东西，主界面要画成半透明并给个「−」一键删掉。
+    pub fn is_blank(&self) -> bool {
+        if !self.label.trim().is_empty() {
+            return false;
+        }
+        match &self.action {
+            Action::Program { path, args } => path.trim().is_empty() && args.trim().is_empty(),
+            Action::Url { url } => url.trim().is_empty(),
+            Action::Command { cmd } => cmd.trim().is_empty(),
+            Action::Folder { path } => path.trim().is_empty(),
+        }
+    }
+
+    /// 底板透明度按比例压淡（只动背景 alpha，文字色不动）
+    pub fn faded(&self, ratio: f32) -> Tile {
+        let mut c = self.clone();
+        c.bg[3] = (c.bg[3] as f32 * ratio.clamp(0.0, 1.0))
+            .round()
+            .clamp(0.0, 255.0) as u8;
+        c
+    }
+}
+
 #[derive(Serialize, Deserialize, Clone, Debug)]
 pub struct Group {
     #[serde(default = "default_group_name")]
@@ -1463,6 +1488,63 @@ mod tests {
 
         // 按钮区宽度随档位变化，折叠态必须比全排窄，否则等于没折
         assert!(c.title_btns_w() < TITLE_BTNS_W);
+    }
+
+    #[test]
+    fn blank_tile_needs_no_label_and_no_action() {
+        // 0.9.25：名字空 + 动作空 = 空白磁块（主界面画半透明 + 中心 − 一键删）
+        assert!(Tile::default().is_blank(), "全新默认磁块应判为空");
+
+        let mut with_label = Tile::default();
+        with_label.label = "优化".into();
+        assert!(!with_label.is_blank(), "有名字就不算空");
+
+        let mut with_path = Tile::default();
+        with_path.action = Action::Program {
+            path: "D:\\a.exe".into(),
+            args: String::new(),
+        };
+        assert!(!with_path.is_blank(), "有程序路径就不算空");
+
+        let mut url = Tile::default();
+        url.action = Action::Url {
+            url: "https://a.com".into(),
+        };
+        assert!(!url.is_blank());
+
+        let mut cmd = Tile::default();
+        cmd.action = Action::Command {
+            cmd: "notepad".into(),
+        };
+        assert!(!cmd.is_blank());
+
+        let mut folder = Tile::default();
+        folder.action = Action::Folder {
+            path: "D:\\x".into(),
+        };
+        assert!(!folder.is_blank());
+
+        // 纯空白字符也按空处理，免得存一个空格就"看不见但删不掉"
+        let mut ws = Tile::default();
+        ws.label = "   ".into();
+        ws.action = Action::Program {
+            path: "  ".into(),
+            args: " ".into(),
+        };
+        assert!(ws.is_blank());
+    }
+
+    #[test]
+    fn faded_scales_only_bg_alpha() {
+        let mut t = Tile::default();
+        t.bg = [70, 120, 200, 255];
+        t.fg = [255, 255, 255, 200];
+        let f = t.faded(0.25);
+        assert_eq!(f.bg[3], 64, "255 × 0.25 应落在 64");
+        assert_eq!(&f.bg[..3], &[70, 120, 200], "颜色分量不动");
+        assert_eq!(f.fg, [255, 255, 255, 200], "文字色不动");
+        // 比例超过 1 要夹住，不能把 alpha 乘成 300 再截断出奇怪结果
+        assert_eq!(f.faded(2.0).bg[3], 64);
     }
 
     #[test]
