@@ -174,6 +174,61 @@ impl App {
                 }
                 ui.add_space(2.0);
 
+                // 置顶锁定（图钉）：实心 = 锁在最顶层，空心 = 普通窗口，点一下切换。
+                // 放在「设置」和「关闭」之间，既在窗口控制那一侧，又离关闭钮留了一格。
+                let (toprect, topresp) =
+                    ui.allocate_exact_size(Vec2::new(24.0, 20.0), Sense::click());
+                if topresp.hovered() {
+                    ui.painter().circle_filled(
+                        toprect.center(),
+                        8.0,
+                        Color32::from_white_alpha(30),
+                    );
+                }
+                let locked = self.cfg.always_on_top;
+                let tpc = if topresp.hovered() {
+                    Color32::from_rgb(255, 226, 150)
+                } else if locked {
+                    Color32::from_white_alpha(160)
+                } else {
+                    Color32::from_white_alpha(125)
+                };
+                let ctr = toprect.center();
+                let p = ui.painter();
+                // 钉帽：上窄下宽的梯形
+                let hat = vec![
+                    Pos2::new(ctr.x - 3.6, ctr.y - 6.2),
+                    Pos2::new(ctr.x + 3.6, ctr.y - 6.2),
+                    Pos2::new(ctr.x + 4.8, ctr.y - 1.8),
+                    Pos2::new(ctr.x - 4.8, ctr.y - 1.8),
+                ];
+                if locked {
+                    p.add(egui::Shape::convex_polygon(hat, tpc, Stroke::NONE));
+                } else {
+                    p.add(egui::Shape::closed_line(hat, Stroke::new(1.5, tpc)));
+                }
+                // 针
+                p.line_segment(
+                    [Pos2::new(ctr.x, ctr.y - 1.8), Pos2::new(ctr.x, ctr.y + 7.0)],
+                    Stroke::new(1.7, tpc),
+                );
+                if topresp.clicked() || click_in(ui, toprect) {
+                    self.cfg.always_on_top = !self.cfg.always_on_top;
+                    if let Some(h) = self.hwnd {
+                        crate::platform::set_topmost_lock(h, self.cfg.always_on_top);
+                    }
+                    self.cfg.save();
+                    self.dlog(&format!(
+                        "topmost -> {}",
+                        if self.cfg.always_on_top {
+                            "lock"
+                        } else {
+                            "unlock"
+                        }
+                    ));
+                }
+                ui.add_space(2.0);
+
                 let (rect, resp) = ui.allocate_exact_size(Vec2::new(24.0, 20.0), Sense::click());
                 let c = if resp.hovered() {
                     Color32::from_rgb(235, 240, 250)

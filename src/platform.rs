@@ -39,11 +39,12 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{
     IsIconic, IsWindowVisible, LoadCursorW, PostMessageW, PostQuitMessage, RegisterClassW,
     SetForegroundWindow, SetWindowLongPtrW, SetWindowPos, ShowWindow, TrackPopupMenu,
     TranslateMessage, WindowFromPoint, CS_HREDRAW, CS_VREDRAW, CW_USEDEFAULT, GA_ROOT,
-    GWLP_HWNDPARENT, GWL_EXSTYLE, HWND_TOPMOST, ICONINFO, IDC_ARROW, MF_SEPARATOR, MF_STRING, MSG,
-    SM_CXVIRTUALSCREEN, SM_CYVIRTUALSCREEN, SM_XVIRTUALSCREEN, SM_YVIRTUALSCREEN, SWP_FRAMECHANGED,
-    SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER, SW_HIDE, SW_RESTORE, SW_SHOWNOACTIVATE,
-    TPM_BOTTOMALIGN, TPM_LEFTALIGN, TPM_RETURNCMD, TPM_RIGHTBUTTON, WM_APP, WM_DESTROY, WM_HOTKEY,
-    WM_LBUTTONUP, WM_RBUTTONUP, WNDCLASSW, WS_EX_APPWINDOW, WS_EX_TOOLWINDOW, WS_POPUP,
+    GWLP_HWNDPARENT, GWL_EXSTYLE, HWND_NOTOPMOST, HWND_TOPMOST, ICONINFO, IDC_ARROW, MF_SEPARATOR,
+    MF_STRING, MSG, SM_CXVIRTUALSCREEN, SM_CYVIRTUALSCREEN, SM_XVIRTUALSCREEN, SM_YVIRTUALSCREEN,
+    SWP_FRAMECHANGED, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER, SW_HIDE, SW_RESTORE,
+    SW_SHOWNOACTIVATE, TPM_BOTTOMALIGN, TPM_LEFTALIGN, TPM_RETURNCMD, TPM_RIGHTBUTTON, WM_APP,
+    WM_DESTROY, WM_HOTKEY, WM_LBUTTONUP, WM_RBUTTONUP, WNDCLASSW, WS_EX_APPWINDOW,
+    WS_EX_TOOLWINDOW, WS_POPUP,
 };
 
 pub type Handle = HWND;
@@ -875,7 +876,27 @@ pub fn release_mouse() {
     }
 }
 
+/// 面板是否允许置顶。默认 true（与旧版一致）；标题行图钉关掉后，所有「显示/移动/校准」
+/// 路径都不会再把窗口拉成 TOPMOST，其它程序才能盖住面板。
+static TOPMOST_LOCKED: AtomicBool = AtomicBool::new(true);
+
+/// 切换置顶锁定：立刻改窗口 Z 序，并记住状态供后续 bring_topmost 判断。
+pub fn set_topmost_lock(h: Handle, on: bool) {
+    TOPMOST_LOCKED.store(on, Ordering::SeqCst);
+    unsafe {
+        let after = if on { HWND_TOPMOST } else { HWND_NOTOPMOST };
+        SetWindowPos(h, after, 0, 0, 0, 0, SWP_NOSIZE | SWP_NOACTIVATE);
+    }
+}
+
+pub fn topmost_locked() -> bool {
+    TOPMOST_LOCKED.load(Ordering::SeqCst)
+}
+
 pub fn bring_topmost(h: Handle) {
+    if !TOPMOST_LOCKED.load(Ordering::SeqCst) {
+        return;
+    }
     unsafe {
         SetWindowPos(h, HWND_TOPMOST, 0, 0, 0, 0, SWP_NOSIZE | SWP_NOACTIVATE);
     }

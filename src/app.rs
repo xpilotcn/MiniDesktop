@@ -288,6 +288,9 @@ impl App {
         }
         if let Some(h) = self.hwnd {
             platform::set_main_hwnd(h);
+            // 启动时把「置顶锁定」状态应用到窗口：老配置没有 this 字段时默认锁定，
+            // 行为与旧版一致；用户在图钉上关掉后，这里就不会再把它拉成 TOPMOST
+            platform::set_topmost_lock(h, self.cfg.always_on_top);
             // 程序只驻留托盘，不进任务栏：①去掉 APPWINDOW 加 TOOLWINDOW；
             // ②把主窗口认给托盘窗口当"被拥有窗口"，系统就不会给它建任务栏按钮
             platform::hide_from_taskbar(h);

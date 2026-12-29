@@ -391,6 +391,10 @@ pub struct Config {
     /// 是否启用贴边自动隐藏
     #[serde(default = "d_true")]
     pub edge_hide: bool,
+    /// 是否把面板锁定在最顶层（标题行图钉开关）。默认锁定，与旧版行为一致；
+    /// 关掉后窗口回到普通 Z 序，其它程序可以盖住它。
+    #[serde(default = "d_true")]
+    pub always_on_top: bool,
 }
 
 fn d_mask() -> u8 {
@@ -470,6 +474,7 @@ impl Default for Config {
             pos: None,
             dock: None,
             edge_hide: true,
+            always_on_top: true,
         };
         c.fixup();
         c
