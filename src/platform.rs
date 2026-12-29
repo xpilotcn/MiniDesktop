@@ -767,6 +767,29 @@ pub fn monitor_rect(x: i32, y: i32) -> (i32, i32, i32, i32) {
     monitor_info(x, y, false)
 }
 
+/// 让 DWM 不渲染窗口的非客户区（标题栏 / 系统按钮）。
+///
+/// "关闭按钮背后若隐若现的红底白叉"就是这个：窗口虽然设了 `with_decorations(false)`，
+/// 但 winit 为了保住 Win11 的阴影与圆角，把 `WS_CAPTION | WS_SYSMENU | WS_MINIMIZEBOX |
+/// WS_MAXIMIZEBOX` 留在窗口样式里，标题栏高度又被 DWM 扩展成 0，于是 DWM 按"有标题栏的窗口"
+/// 在右上角画了标准「最大化 + 红色关闭」两枚按钮。它们是**非客户区**内容，不属于 egui 的绘制，
+/// 所以 `RedrawWindow` 这类重画客户区的做法对它完全无效（0.9.16 就白改在这一步）。
+/// 面板半透明时这两枚按钮从底下透出来（alpha 越低越明显），完全不透明时被盖住。
+/// 设 `DWMWA_NCRENDERING_POLICY = DWMNCRP_DISABLED` 后 DWM 不再画它们，客户区与自绘圆角照旧。
+pub fn disable_nc_rendering(h: Handle) {
+    use windows_sys::Win32::Graphics::Dwm::{DwmSetWindowAttribute, DWMWA_NCRENDERING_POLICY};
+    const DWMNCRP_DISABLED: i32 = 1;
+    unsafe {
+        let v = DWMNCRP_DISABLED;
+        DwmSetWindowAttribute(
+            h,
+            DWMWA_NCRENDERING_POLICY as u32,
+            &v as *const i32 as *const core::ffi::c_void,
+            std::mem::size_of::<i32>() as u32,
+        );
+    }
+}
+
 /// Win11 默认给每个窗口套一圈 ~8px 的圆角。抓手条要"矩形 + 3px 微圆角"，
 /// 所以收起时关掉系统圆角、展开回面板时再恢复，圆角由我们自己画。
 pub fn set_window_round_corners(h: Handle, round: bool) {
@@ -783,6 +806,9 @@ pub fn set_window_round_corners(h: Handle, round: bool) {
             std::mem::size_of::<i32>() as u32,
         );
     }
+    // 这里每次都被调用（展开/收起都走），顺手把"别让 DWM 画系统按钮"再压一遍：
+    // winit 在尺寸/属性变化时会重设窗口样式，这个 DWM 属性不跟着走，属于便宜的兜底。
+    disable_nc_rendering(h);
 }
 
 /// 弹出系统「另存为」对话框，返回用户选定的完整路径（取消返回 None）。
