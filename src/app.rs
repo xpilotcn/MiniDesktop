@@ -193,6 +193,10 @@ pub struct App {
     pub(crate) fonts_key: String,
     pub(crate) booted: bool,
     pub(crate) last_size: (i32, i32),
+    /// 上一帧窗口真实矩形 + 阶段：变化后强制整窗重绘，防止旧帧残留在屏幕上
+    /// （表现为关闭按钮背后若隐若现的红色按钮这类"往帧内容"）
+    pub(crate) last_rect: Option<(i32, i32, i32, i32)>,
+    pub(crate) last_stage: Option<Stage>,
     pub(crate) placed: bool,
     pub(crate) frames: u32,
     pub(crate) boot_at: f64,
@@ -267,6 +271,8 @@ impl App {
             fonts_key,
             booted: false,
             last_size: (0, 0),
+            last_rect: None,
+            last_stage: None,
             placed: false,
             frames: 0,
             boot_at: 0.0,
@@ -406,6 +412,8 @@ impl App {
                 if !self.cfg.always_on_top {
                     platform::raise_window(h);
                 }
+                // 刚被隐藏过整段的话屏幕上是旧像素，显示后整窗重绘一次
+                platform::force_redraw(h);
             }
         }
         ctx.request_repaint();
@@ -787,6 +795,20 @@ impl App {
         let Some(h) = self.hwnd else { return };
         // ① 每帧巡检任务栏样式（只纠正 EX 样式，不做隐藏/显示刷新，不会闪）
         platform::sync_taskbar_style(h);
+        // ①' 窗口矩形或阶段一变，就整窗强制重绘一次：
+        // Windows 有时把旧帧留在屏上，表现为关闭按钮背后若隐若现的"红色按钮"。
+        // 只在变化那一帧重绘，不会持续重画。
+        let (rwl, rwt, rww, rwh) = platform::window_rect(h);
+        let now_rect = (rwl, rwt, rww, rwh);
+        if self.placed && self.last_rect != Some(now_rect) {
+            self.last_rect = Some(now_rect);
+            self.dlog(&format!("guard: rect -> {:?}, 强制重绘", now_rect));
+            platform::force_redraw(h);
+        }
+        if self.last_stage != Some(self.stage) {
+            self.last_stage = Some(self.stage);
+            platform::force_redraw(h);
+        }
         // ② owner 补挂（托盘窗口可能比主窗口晚一点点建好）
         if platform::owner_of(h) == std::ptr::null_mut() {
             if let Some(t) = platform::tray_hwnd() {
@@ -1447,6 +1469,11 @@ impl eframe::App for App {
                     y as f32 / ppp,
                 )));
                 self.placed = true;
+                // 首帧之后窗口尺寸/位置都改过一轮，强制整窗重绘一次：
+                // 否则屏幕上可能留着按旧尺寸画出来的旧帧内容。
+                if let Some(h) = self.hwnd {
+                    platform::force_redraw(h);
+                }
             }
         }
 

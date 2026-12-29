@@ -14,6 +14,9 @@ use windows_sys::Win32::Graphics::Gdi::{
     BITMAPINFOHEADER, BI_RGB, CAPTUREBLT, DIB_RGB_COLORS, HBITMAP, LOGPIXELSX, MONITORINFO,
     MONITOR_DEFAULTTONEAREST, SRCCOPY,
 };
+use windows_sys::Win32::Graphics::Gdi::{
+    RedrawWindow, RDW_ALLCHILDREN, RDW_ERASE, RDW_FRAME, RDW_INVALIDATE,
+};
 use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows_sys::Win32::System::Registry::{
     RegCloseKey, RegDeleteValueW, RegOpenKeyExW, RegSetValueExW, HKEY, HKEY_CURRENT_USER,
@@ -885,7 +888,17 @@ pub fn set_topmost_lock(h: Handle, on: bool) {
     TOPMOST_LOCKED.store(on, Ordering::SeqCst);
     unsafe {
         let after = if on { HWND_TOPMOST } else { HWND_NOTOPMOST };
-        SetWindowPos(h, after, 0, 0, 0, 0, SWP_NOSIZE | SWP_NOACTIVATE);
+        // 必须带 SWP_NOMOVE：少了它，SetWindowPos 会按 x=y=0 真把窗口搬到左上角
+        // （0.9.15 的"点图钉就跳左上角""启动先弹到 (0,0)"都是这个）
+        SetWindowPos(
+            h,
+            after,
+            0,
+            0,
+            0,
+            0,
+            SWP_NOSIZE | SWP_NOMOVE | SWP_NOACTIVATE,
+        );
     }
 }
 
@@ -898,7 +911,16 @@ pub fn bring_topmost(h: Handle) {
         return;
     }
     unsafe {
-        SetWindowPos(h, HWND_TOPMOST, 0, 0, 0, 0, SWP_NOSIZE | SWP_NOACTIVATE);
+        // SWP_NOMOVE 不能少：否则每次显示/校准都会把窗口搬到 (0,0)
+        SetWindowPos(
+            h,
+            HWND_TOPMOST,
+            0,
+            0,
+            0,
+            0,
+            SWP_NOSIZE | SWP_NOMOVE | SWP_NOACTIVATE,
+        );
     }
 }
 
@@ -907,7 +929,15 @@ pub fn bring_topmost(h: Handle) {
 /// 鼠标够不着就再也展不开面板（0.9.14 解除置顶后暴露的坑）。
 pub fn force_topmost(h: Handle) {
     unsafe {
-        SetWindowPos(h, HWND_TOPMOST, 0, 0, 0, 0, SWP_NOSIZE | SWP_NOACTIVATE);
+        SetWindowPos(
+            h,
+            HWND_TOPMOST,
+            0,
+            0,
+            0,
+            0,
+            SWP_NOSIZE | SWP_NOMOVE | SWP_NOACTIVATE,
+        );
     }
 }
 
@@ -915,7 +945,29 @@ pub fn force_topmost(h: Handle) {
 /// 用于解锁状态下唤回面板——要让它马上出现在眼前，但不该因此变成一直置顶。
 pub fn raise_window(h: Handle) {
     unsafe {
-        SetWindowPos(h, HWND_TOP, 0, 0, 0, 0, SWP_NOSIZE | SWP_NOACTIVATE);
+        SetWindowPos(
+            h,
+            HWND_TOP,
+            0,
+            0,
+            0,
+            0,
+            SWP_NOSIZE | SWP_NOMOVE | SWP_NOACTIVATE,
+        );
+    }
+}
+
+/// 强制整窗重绘（作废整块客户区并擦除）。
+/// 窗口尺寸/布局变化、弹窗 viewport 关闭后，Windows 可能把旧帧留在屏上，
+/// 表现为「关闭按钮背后还有一块旧按钮」这类若隐若现的残留。
+pub fn force_redraw(h: Handle) {
+    unsafe {
+        RedrawWindow(
+            h,
+            std::ptr::null(),
+            std::ptr::null_mut(),
+            RDW_INVALIDATE | RDW_ERASE | RDW_FRAME | RDW_ALLCHILDREN,
+        );
     }
 }
 
