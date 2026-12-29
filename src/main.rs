@@ -11,6 +11,10 @@ mod platform;
 mod shot;
 mod theme;
 mod tilefx;
+mod ui_common;
+mod ui_grid;
+mod ui_panel;
+mod ui_strip;
 
 // 分配器实测结论（0.9.5）：不改用 mimalloc / jemalloc。本机实测换成 mimalloc 后
 // 空闲态 +5.8 MB 工作集 / +10.7 MB 私有，反复抓屏后更是多留 34 MB；
