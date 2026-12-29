@@ -1,6 +1,6 @@
 [package]
 name = "minidesktop"
-version = "0.9.23"
+version = "0.9.24"
 edition = "2021"
 description = "MiniDesktop：桌面磁贴启动器 + 截图工具（TinyDesktop 的 Rust 轻量重写版）"
 

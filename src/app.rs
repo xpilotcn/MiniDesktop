@@ -152,6 +152,8 @@ pub struct App {
     pub(crate) group_draft: Option<GroupDraft>,
     pub(crate) tile_menu: Option<(usize, Rect)>,
     pub(crate) group_menu: Option<(usize, Rect)>,
+    /// 标题行「⋯」折叠菜单（窄面板时 ＋/主题/设置/图钉 收在这里），值是锚点矩形
+    pub(crate) title_menu: Option<Rect>,
     pub(crate) menu_at: f64,
     pub(crate) settings_open: bool,
     /// 打开设置窗时的配置快照，点「关闭」就回滚到这里
@@ -246,6 +248,7 @@ impl App {
             group_draft: None,
             tile_menu: None,
             group_menu: None,
+            title_menu: None,
             menu_at: 0.0,
             settings_open: false,
             settings_base: None,

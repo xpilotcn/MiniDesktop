@@ -728,29 +728,16 @@ impl Config {
     pub fn panel_size(&self) -> (f32, f32) {
         let gap = self.tile_gap.clamp(0.0, 40.0);
         let pad = self.panel_pad.clamp(0.0, 40.0);
-        let mid = MID_GAP;
-        let strip_w = self.strip_w();
         let strip_h = self.strip_h();
-        let cols = self.view_cols() as f32;
         let rows = self.view_rows() as f32;
-        let tw = self.tile_w.max(1.0);
         let th = self.tile_h.max(1.0);
-        let grid_w = cols * tw + (cols - 1.0) * gap;
         let grid_h = rows * th + (rows - 1.0) * gap;
-        // 需要滚动条时，在滚动方向那侧留一条窄通道给自绘滚动条
-        let bar = if self.need_vbar() || self.need_hbar() {
-            GRID_BAR
-        } else {
-            0.0
-        };
         match self.layout {
             // 竖版：pad | 标签条 | MID | 磁块 | 滚动条通道；竖向：标题 24 + pad + 内容
             // 高度以磁块为基准（0.9.22）：标签再多也不撑高面板，放不下的标签在条内滚动；
             // 只有磁块比第一个标签还矮时，才按第一个标签的高度兜底。
-            // 宽度还要跟标题行那排按钮（左边距 + TITLE_BTNS_W）比一下：单列磁块比按钮排还窄时，
-            // 面板得按按钮排撑开，不然标题行溢出、整窗会被 over 逻辑追加宽度，右侧又空一截。
             Layout::Vertical => (
-                (pad * 2.0 + strip_w + mid + grid_w + bar).max(pad + TITLE_BTNS_W),
+                self.panel_w(),
                 self.strip_avail_h()
                     + pad
                     + TITLE_H
@@ -771,7 +758,9 @@ impl Config {
         }
     }
 
-    /// 横版面板宽：内容宽与最小宽取大
+    /// 面板宽：磁块内容宽与最小宽取大，另外还要保证标题行放得下
+    /// 「按钮（按折叠态兜底）+ 拖动区」——否则单列磁块时按钮排会占满整行，
+    /// 窗口连一处能按住的空白都没有（0.9.24）。
     fn panel_w(&self) -> f32 {
         let gap = self.tile_gap.clamp(0.0, 40.0);
         let pad = self.panel_pad.clamp(0.0, 40.0);
@@ -782,20 +771,59 @@ impl Config {
         } else {
             0.0
         };
-        (grid_w + pad * 2.0 + bar).max(self.panel_min_w())
+        match self.layout {
+            Layout::Vertical => (pad * 2.0 + self.strip_w() + MID_GAP + grid_w + bar)
+                .max(pad + TITLE_BTNS_MINI_W + TITLE_DRAG_MIN),
+            Layout::Horizontal => (grid_w + pad * 2.0 + bar).max(self.panel_min_w()),
+        }
     }
 
-    /// 横版面板最小宽度：第一个标签 + 30 留白 + 右侧一排按钮，两边再各自留边距。
+    /// 标题行按钮的排布：按「面板宽 - 边距 - 标签条至少要占的那段 - 按钮区」还剩多少，
+    /// 决定能不能摆全排（0.9.24）。不能只看「边距外有多宽」——横版标签条也占标题行，
+    /// 只看总宽会在边界上把拖动区挤到 48 以下，所以直接按"假设用某档按钮还剩多少拖动区"判。
+    pub fn title_mode(&self) -> TitleMode {
+        let pad = self.panel_pad.clamp(0.0, 40.0);
+        let need = if self.layout == Layout::Horizontal {
+            STRIP_ADD_H
+        } else {
+            self.strip_w()
+        };
+        let room = |bw: f32| (self.panel_w() - pad * 2.0 - need - bw).max(0.0);
+        if room(TITLE_BTNS_W) + 0.01 >= TITLE_DRAG_MIN {
+            TitleMode::Full
+        } else if room(TITLE_BTNS_MINI_W) + 0.01 >= TITLE_DRAG_MIN {
+            TitleMode::Mini
+        } else {
+            TitleMode::Tiny
+        }
+    }
+
+    /// 当前排布下按钮区占的宽度
+    pub fn title_btns_w(&self) -> f32 {
+        match self.title_mode() {
+            TitleMode::Full => TITLE_BTNS_W,
+            TitleMode::Mini => TITLE_BTNS_MINI_W,
+            TitleMode::Tiny => TITLE_BTNS_TINY_W,
+        }
+    }
+
+    /// 标题行里留给拖窗口的净宽（竖版：整行扣掉按钮；横版还要扣掉标签条能占的那段）
+    pub fn title_drag_room(&self) -> f32 {
+        let pad = self.panel_pad.clamp(0.0, 40.0);
+        (self.panel_w() - pad * 2.0 - self.strip_avail_w() - self.title_btns_w()).max(0.0)
+    }
+
+    /// 横版面板最小宽度：第一个标签 + 拖动区留白 + 右侧一排按钮，两边再各自留边距。
     /// 另外还要多留两个翻页箭头的宽度：标签多到要分页时，只剩一个标签也得分得下箭头，
-    /// 否则箭头会被面板右边裁掉。
+    /// 否则箭头会被面板右边裁掉。按钮按折叠态（56）兜底，窄面板不会被按钮排撑胖。
     pub fn panel_min_w(&self) -> f32 {
         let pad = self.panel_pad.clamp(0.0, 40.0);
         pad * 2.0
             + self.first_pill_w()
             + 2.0 * STRIP_ARROW
             + 2.0 * STRIP_GAP
-            + STRIP_RIGHT_GAP
-            + TITLE_BTNS_W
+            + TITLE_DRAG_MIN
+            + TITLE_BTNS_MINI_W
     }
 
     /// 第一个分组标签的高度（竖版面板高度的兜底基准）
@@ -819,10 +847,10 @@ impl Config {
         self.view_h().max(self.first_pill_h())
     }
 
-    /// 横版标签条能用的宽度：最多铺到「+」号再往左 STRIP_RIGHT_GAP 的位置
+    /// 横版标签条能用的宽度：最多铺到「按钮区 + 拖动区」左侧
     pub fn strip_avail_w(&self) -> f32 {
         let pad = self.panel_pad.clamp(0.0, 40.0);
-        (self.panel_w() - pad * 2.0 - TITLE_BTNS_W - STRIP_RIGHT_GAP).max(STRIP_ADD_H)
+        (self.panel_w() - pad * 2.0 - self.title_btns_w() - TITLE_DRAG_MIN).max(STRIP_ADD_H)
     }
 
     /// 单个分组标签在竖版下的高度
@@ -930,8 +958,25 @@ pub const STRIP_ADD_H: f32 = 22.0;
 /// 收到 152 是为了竖版单列能回到「左边距 + 按钮排 = 左边距 + 标签条 + MID + 磁块 + 滚动条通道」
 /// 的 162 宽，右边不用再多出 8px 的空档。
 pub const TITLE_BTNS_W: f32 = 152.0;
+/// 窄面板折叠态按钮区宽：「⋯」+ 8 + 「×」= 56（0.9.24）
+pub const TITLE_BTNS_MINI_W: f32 = 56.0;
+/// 极窄面板只剩「×」
+pub const TITLE_BTNS_TINY_W: f32 = 24.0;
+/// 标题行必须留出的拖动区宽度：面板再窄也不能把这条吃掉
+pub const TITLE_DRAG_MIN: f32 = 48.0;
 /// 横版标签条与按钮区之间的空档：标签最多铺到「+」号再往左这么多
 pub const STRIP_RIGHT_GAP: f32 = 30.0;
+
+/// 标题行右侧按钮的三种排布（按面板可用宽自适应折叠）
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum TitleMode {
+    /// 五个按钮全排
+    Full,
+    /// 折叠成「⋯ + ×」，其余进 ⋯ 菜单
+    Mini,
+    /// 只剩「×」
+    Tiny,
+}
 
 /// 磁块尺寸预设：大 / 小 / 卡片
 pub const PRESET_SIZES: [(f32, f32); 3] = [(120.0, 120.0), (80.0, 80.0), (120.0, 60.0)];
@@ -1216,9 +1261,9 @@ mod tests {
         let (w, h) = c.panel_size();
         let expect_h = c.view_h() + c.panel_pad + TITLE_H + VPAD * 3.0;
         assert!((h - expect_h).abs() < 0.01, "h={h} expect={expect_h}");
-        // 宽度 = 内容列宽与「左边距 + 标题行按钮排」取大（0.9.23：单列时按按钮排兜底）
+        // 宽度 = 内容列宽与「左边距 + 折叠按钮区 + 拖动区」取大（0.9.24：按钮按折叠态算）
         let expect_w = (c.panel_pad * 2.0 + c.strip_w() + MID_GAP + c.view_w() + GRID_BAR)
-            .max(c.panel_pad + TITLE_BTNS_W);
+            .max(c.panel_pad + c.title_btns_w() + TITLE_DRAG_MIN);
         assert!((w - expect_w).abs() < 0.01, "w={w} expect={expect_w}");
     }
 
@@ -1340,10 +1385,17 @@ mod tests {
         c.tile_gap = 10.0;
         c.groups = groups_named(&["常用软件"]);
         let (w, _) = c.panel_size();
-        let title_row = c.panel_pad + TITLE_BTNS_W;
+        // 0.9.24：窄面板把 ＋/主题/设置/图钉 收进 ⋯ 菜单，标题行不再要求整排按钮宽，
+        // 只要「边距 + 折叠按钮区 + 一段拖窗口的空白」放得下即可 —— 这 48px 就是可拖区。
+        let title_row = c.panel_pad + c.title_btns_w() + TITLE_DRAG_MIN;
         assert!(
             w + 0.01 >= title_row,
             "竖版单列宽 {w} 小于标题行宽 {title_row}"
+        );
+        assert!(
+            c.title_drag_room() + 0.01 >= TITLE_DRAG_MIN,
+            "竖版单列拖动区只有 {}，至少要有 {TITLE_DRAG_MIN}",
+            c.title_drag_room()
         );
         // 左边距 + 标签条 + MID_GAP + 磁块 不能超过面板宽，否则标签条会被窗口左边缘切掉
         let content = c.panel_pad + c.strip_w() + MID_GAP + c.view_w();
@@ -1365,10 +1417,52 @@ mod tests {
             + c.first_pill_w()
             + 2.0 * STRIP_ARROW
             + 2.0 * STRIP_GAP
-            + STRIP_RIGHT_GAP
-            + TITLE_BTNS_W;
+            + TITLE_DRAG_MIN
+            + TITLE_BTNS_MINI_W;
         assert!((w - expect).abs() < 0.01, "w={w} expect={expect}");
         assert!(c.first_pill_w() >= 34.0, "第一个标签宽要有下限");
+    }
+
+    #[test]
+    fn title_mode_folds_on_narrow_panels() {
+        // 窄面板（竖版单列 162 这种）放不下整排按钮 → 折叠成 ⋯，但拖动区仍然足够
+        let mut c = base();
+        c.layout = Layout::Vertical;
+        c.cols = 1;
+        c.rows = 8;
+        c.tile_w = 100.0;
+        c.tile_h = 50.0;
+        c.tile_gap = 10.0;
+        c.panel_pad = 10.0;
+        c.groups = vec![group_with(20)];
+        let (w, _) = c.panel_size();
+        assert_eq!(c.title_mode(), TitleMode::Mini, "竖版单列 w={w} 应折叠");
+        assert!(
+            c.title_drag_room() + 0.01 >= TITLE_DRAG_MIN,
+            "竖版单列拖动区 {} 太小",
+            c.title_drag_room()
+        );
+
+        // 宽面板（横版 7 列 12 组）摆得下整排按钮 → 不折叠
+        let mut h = base();
+        h.layout = Layout::Horizontal;
+        h.cols = 7;
+        h.rows = 1;
+        h.groups = groups_named(&MANY_NAMES);
+        let (hw, _) = h.panel_size();
+        assert_eq!(
+            h.title_mode(),
+            TitleMode::Full,
+            "横版宽面板 w={hw} 不该折叠"
+        );
+        assert!(
+            h.title_drag_room() + 0.01 >= TITLE_DRAG_MIN,
+            "横版拖动区 {} 太小",
+            h.title_drag_room()
+        );
+
+        // 按钮区宽度随档位变化，折叠态必须比全排窄，否则等于没折
+        assert!(c.title_btns_w() < TITLE_BTNS_W);
     }
 
     #[test]
