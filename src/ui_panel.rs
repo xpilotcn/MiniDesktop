@@ -5,7 +5,7 @@ use egui::{
 };
 
 use crate::app::App;
-use crate::config::{BgMode, Dock, Layout, MID_GAP, TITLE_BTNS_W};
+use crate::config::{BgMode, Dock, Layout, MID_GAP, TITLE_BTNS_W, VPAD};
 use crate::dialogs::{GroupDraft, TileDraft};
 use crate::platform::{self};
 use crate::ui_common::*;
@@ -137,6 +137,12 @@ impl App {
         // 这个 interact 推迟到标签条/按钮都画完之后：注册得早会在按下瞬间把事件抢走，
         // 导致磁贴右上角编辑按钮和齿轮时灵时不灵。
         let bg = ui.max_rect();
+        // 面板顶部留白：Frame 的 inner_margin 在 egui 里只缩可用区、不留内容偏移
+        // （内容照样从 0 开始画，留白全堆到右下角），所以上下左右一律这里自己给。
+        ui.add_space(VPAD);
+        // 左右边距：panel_size 里算的 pad*2 必须在这里真落成留白，
+        // 否则标签条会贴死窗口左边被圆角切掉，右边还会白多出一截（竖版单列时最明显）。
+        let pad = self.cfg.panel_pad.clamp(0.0, 40.0);
         let mut strip_right = bg.min.x;
 
         let mut hide = false;
@@ -145,12 +151,19 @@ impl App {
         let old_interact = ui.spacing().interact_size.y;
         ui.spacing_mut().interact_size.y = 18.0;
         ui.horizontal(|ui| {
+            // 间距自己给：item_spacing 扣零，后面的 add_space 才是准数，
+            // 否则每个 add_space 后面还会再叠一层 8px，按钮排会把标题行撑宽。
+            ui.spacing_mut().item_spacing.x = 0.0;
+            ui.add_space(pad);
             // 横版：标签条提升到标题行，与右侧的设置/关闭同一高度
             if self.cfg.layout == Layout::Horizontal {
                 self.draw_strip(ui, false);
                 strip_right = ui.min_rect().max.x;
             }
             ui.with_layout(UiLayout::right_to_left(Align::Center), |ui| {
+                ui.spacing_mut().item_spacing.x = 0.0;
+                // 最右先留边距，整排按钮不贴窗口右边缘
+                ui.add_space(pad);
                 // 关闭 → 收进托盘（0.9.17 标题行压缩：按钮框 24×16，图标按 0.8 缩）
                 let (xr, xresp) = ui.allocate_exact_size(Vec2::new(24.0, 16.0), Sense::click());
                 let xc = if xresp.hovered() {
@@ -176,7 +189,7 @@ impl App {
                 if xresp.clicked() || click_in(ui, xr) {
                     hide = true;
                 }
-                ui.add_space(2.0);
+                ui.add_space(8.0);
 
                 // 置顶锁定（图钉）：实心 = 锁在最顶层，空心 = 普通窗口，点一下切换。
                 // 放在「设置」和「关闭」之间，既在窗口控制那一侧，又离关闭钮留了一格。
@@ -233,7 +246,7 @@ impl App {
                     // 解锁后贴边自动收起会被暂停；万一此刻正收成抓手条，立刻展开回面板
                     self.after_topmost_change(ui.ctx());
                 }
-                ui.add_space(2.0);
+                ui.add_space(8.0);
 
                 let (rect, resp) = ui.allocate_exact_size(Vec2::new(24.0, 16.0), Sense::click());
                 let c = if resp.hovered() {
@@ -264,7 +277,7 @@ impl App {
                 }
 
                 // 主题切换按钮：放在齿轮左边，一眼能看出点它会切到哪边
-                ui.add_space(2.0);
+                ui.add_space(8.0);
                 let (trect, tresp) = ui.allocate_exact_size(Vec2::new(24.0, 16.0), Sense::click());
                 if tresp.hovered() {
                     ui.painter()
@@ -306,7 +319,7 @@ impl App {
                 }
 
                 // 新增磁块按钮：在主题按钮左边，和网格末尾的「+」槽同一套流程
-                ui.add_space(2.0);
+                ui.add_space(8.0);
                 let (prect, presp) = ui.allocate_exact_size(Vec2::new(24.0, 16.0), Sense::click());
                 if presp.hovered() {
                     ui.painter()
@@ -336,22 +349,27 @@ impl App {
 
         ui.spacing_mut().interact_size.y = old_interact;
 
-        // 标题行与内容之间、以及横版下标签条与磁块之间：用左右边距 pad
-        // 标签条与磁块之间的横向留白固定为 MID_GAP，这样调左右边距只会让两侧边框同步增减
-        let pad = self.cfg.panel_pad.clamp(0.0, 40.0);
+        // 竖向留白仍交给 item_spacing.y；横向间距全部手工给，宽度才能和 panel_size 对得上：
+        // 竖版 = 左边距 | 标签条 | MID_GAP | 磁块 | 滚动条通道(GRID_BAR + pad) → 正好收到窗口右边。
         ui.spacing_mut().item_spacing = Vec2::new(pad, pad);
         match self.cfg.layout {
             Layout::Vertical => {
                 ui.horizontal_top(|ui| {
-                    ui.spacing_mut().item_spacing.x = MID_GAP;
+                    ui.spacing_mut().item_spacing.x = 0.0;
+                    ui.add_space(pad);
                     self.draw_strip(ui, true);
+                    ui.add_space(MID_GAP);
                     self.draw_grid(ui, bg.min.y);
                 });
             }
             Layout::Horizontal => {
                 // 标签条已经在标题行里跟设置/关闭并排画过了，这里只画磁块
                 ui.spacing_mut().item_spacing.y = MID_GAP;
-                self.draw_grid(ui, bg.min.y);
+                ui.horizontal_top(|ui| {
+                    ui.spacing_mut().item_spacing.x = 0.0;
+                    ui.add_space(pad);
+                    self.draw_grid(ui, bg.min.y);
+                });
             }
         }
 
@@ -361,7 +379,7 @@ impl App {
         } else {
             bg.min.x
         };
-        let drag_x1 = (bg.max.x - TITLE_BTNS_W - 4.0).max(drag_x0 + 24.0);
+        let drag_x1 = (bg.max.x - TITLE_BTNS_W - pad - 4.0).max(drag_x0 + 24.0);
         let drag_rect = Rect::from_min_size(
             Pos2::new(drag_x0, bg.min.y + 4.0),
             Vec2::new(drag_x1 - drag_x0, 22.0),

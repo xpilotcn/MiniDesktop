@@ -744,11 +744,13 @@ impl Config {
             0.0
         };
         match self.layout {
-            // 竖版：pad | 标签条 | MID | 磁块 | pad；竖向：标题 24 + pad + 内容
+            // 竖版：pad | 标签条 | MID | 磁块 | 滚动条通道；竖向：标题 24 + pad + 内容
             // 高度以磁块为基准（0.9.22）：标签再多也不撑高面板，放不下的标签在条内滚动；
             // 只有磁块比第一个标签还矮时，才按第一个标签的高度兜底。
+            // 宽度还要跟标题行那排按钮（左边距 + TITLE_BTNS_W）比一下：单列磁块比按钮排还窄时，
+            // 面板得按按钮排撑开，不然标题行溢出、整窗会被 over 逻辑追加宽度，右侧又空一截。
             Layout::Vertical => (
-                pad * 2.0 + strip_w + mid + grid_w + bar,
+                (pad * 2.0 + strip_w + mid + grid_w + bar).max(pad + TITLE_BTNS_W),
                 self.strip_avail_h()
                     + pad
                     + TITLE_H
@@ -924,8 +926,10 @@ pub const STRIP_ADD_V: f32 = 26.0;
 /// 横版"+"占位的宽度（0.9.17 随标签条压窄）
 pub const STRIP_ADD_H: f32 = 22.0;
 /// 标题行右侧按钮区总宽：＋ / 主题 / 设置 / 图钉 / 关闭 五个 24×16 按钮，
-/// 之间是 item_spacing 8 + add_space 2，即 5×24 + 4×10 = 160
-pub const TITLE_BTNS_W: f32 = 160.0;
+/// 之间是 add_space 8，即 5×24 + 4×8 = 152。
+/// 收到 152 是为了竖版单列能回到「左边距 + 按钮排 = 左边距 + 标签条 + MID + 磁块 + 滚动条通道」
+/// 的 162 宽，右边不用再多出 8px 的空档。
+pub const TITLE_BTNS_W: f32 = 152.0;
 /// 横版标签条与按钮区之间的空档：标签最多铺到「+」号再往左这么多
 pub const STRIP_RIGHT_GAP: f32 = 30.0;
 
@@ -1212,7 +1216,9 @@ mod tests {
         let (w, h) = c.panel_size();
         let expect_h = c.view_h() + c.panel_pad + TITLE_H + VPAD * 3.0;
         assert!((h - expect_h).abs() < 0.01, "h={h} expect={expect_h}");
-        let expect_w = c.panel_pad * 2.0 + c.strip_w() + MID_GAP + c.view_w() + GRID_BAR;
+        // 宽度 = 内容列宽与「左边距 + 标题行按钮排」取大（0.9.23：单列时按按钮排兜底）
+        let expect_w = (c.panel_pad * 2.0 + c.strip_w() + MID_GAP + c.view_w() + GRID_BAR)
+            .max(c.panel_pad + TITLE_BTNS_W);
         assert!((w - expect_w).abs() < 0.01, "w={w} expect={expect_w}");
     }
 
@@ -1319,6 +1325,29 @@ mod tests {
         );
         let expect = first + c.panel_pad + TITLE_H + VPAD * 3.0;
         assert!((h - expect).abs() < 0.01, "h={h} expect={expect}");
+    }
+
+    #[test]
+    fn vertical_single_column_keeps_title_buttons_fitting() {
+        // 竖版单列：磁块比标题行那排按钮还窄时，面板宽要按按钮排撑开，
+        // 否则标题行会溢出、窗口被 over 逻辑追加宽度，右侧又空出一条
+        let mut c = base();
+        c.layout = Layout::Vertical;
+        c.cols = 1;
+        c.rows = 8;
+        c.tile_w = 60.0;
+        c.panel_pad = 10.0;
+        c.tile_gap = 10.0;
+        c.groups = groups_named(&["常用软件"]);
+        let (w, _) = c.panel_size();
+        let title_row = c.panel_pad + TITLE_BTNS_W;
+        assert!(
+            w + 0.01 >= title_row,
+            "竖版单列宽 {w} 小于标题行宽 {title_row}"
+        );
+        // 左边距 + 标签条 + MID_GAP + 磁块 不能超过面板宽，否则标签条会被窗口左边缘切掉
+        let content = c.panel_pad + c.strip_w() + MID_GAP + c.view_w();
+        assert!(content + 0.01 < w, "content={content} 溢出面板宽 {w}");
     }
 
     #[test]

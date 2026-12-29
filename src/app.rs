@@ -4,7 +4,7 @@ use eframe::Frame;
 use egui::{Align2, Color32, Pos2, Rect, Ui, Vec2};
 
 use crate::bg::Wallpaper;
-use crate::config::{font_file, BgMode, Config, Dock, GROUP_NAME_MAX, VPAD};
+use crate::config::{font_file, BgMode, Config, Dock, GROUP_NAME_MAX};
 use crate::dialogs::{self, DlgResult, GroupDraft, SettingsOut, TileDraft};
 use crate::platform::{self, AppEvent, TrayCmd};
 use crate::shot::{Shot, ShotAction};
@@ -1513,14 +1513,13 @@ impl eframe::App for App {
         };
         // 设置窗里的草稿每帧实时套进配置，主界面即时联动
         self.apply_drafts();
-        let pad = self.cfg.panel_pad.clamp(0.0, 40.0);
         egui::CentralPanel::default()
             .frame(
+                // 不用 Frame 的 inner_margin：egui 里它只缩可用区、不挪内容起点，
+                // 留白会全堆到右下角，标签条照样贴左边。四周留白改由 draw_panel 自己给。
                 egui::Frame::NONE
                     .fill(self.panel_bg())
-                    .corner_radius(radius)
-                    // 左右 = 可调的左右边距；上下固定，不开放调节
-                    .inner_margin(egui::Margin::symmetric(pad as i8, VPAD as i8)),
+                    .corner_radius(radius),
             )
             .show(ui, |ui| self.draw_panel(ui));
 

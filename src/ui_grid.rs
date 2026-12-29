@@ -105,7 +105,7 @@ impl App {
         let origin = ui.cursor().min;
         // 实测"面板顶 → 网格顶"的偏移：面板顶 = 内容区顶 - 上内边距(VPAD)
         {
-            let off = origin.y - (content_top - crate::config::VPAD);
+            let off = origin.y - content_top;
             if off.is_finite() && off >= 0.0 {
                 self.grid_off = off;
             }
@@ -410,15 +410,16 @@ impl App {
         view: Vec2,
         content: Vec2,
         max_scroll: Vec2,
-        pad: f32,
+        _pad: f32,
     ) {
         let need_v = max_scroll.y > 0.5;
         let need_h = max_scroll.x > 0.5;
         if !need_v && !need_h {
             return;
         }
-        // 滚动条不贴边：放在"磁块外沿 → 面板边框"之间的正中间
-        let lane = GRID_BAR + pad.max(0.0);
+        // 滚动条放在"磁块外沿 → 面板右边缘"这段通道的正中间：
+        // 通道宽取实际可用宽度（横版被最小宽撑宽时也不会让滚动条悬在中间），至少留 GRID_BAR。
+        let lane = (ui.max_rect().max.x - (origin.x + view.x)).max(GRID_BAR);
         let t = ui.input(|i| i.time) as f32;
         let hue = (t * 0.08) % 1.0;
         let idle = Color32::from(egui::ecolor::Hsva::new(hue, 0.50, 0.95, 0.55));
