@@ -297,6 +297,9 @@ impl App {
             // 关键字据：别让 DWM 画非客户区（标题栏 / 系统最小化·最大化·关闭按钮）。
             // 半透明面板透出来的"红底白叉"就是 DWM 画的关闭按钮，见 platform::disable_nc_rendering。
             platform::disable_nc_rendering(h);
+            // 再把 winit 为投影故意留出的 1px 非客户区补回来：客户区铺满整个窗口，
+            // 顶部那条"黑线"和拖动时闪现的标题栏都一起没了，见 platform::fix_top_1px。
+            platform::fix_top_1px(h);
             // 启动时把「置顶锁定」状态应用到窗口：老配置没有 this 字段时默认锁定，
             // 行为与旧版一致；用户在图钉上关掉后，这里就不会再把它拉成 TOPMOST
             platform::set_topmost_lock(h, self.cfg.always_on_top);

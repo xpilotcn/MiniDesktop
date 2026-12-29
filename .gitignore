@@ -20,3 +20,4 @@ config.json.bak-*
 /AGENTS.md.bak-*
 /docs/
 minidesktop.prev.exe
+*.ryx

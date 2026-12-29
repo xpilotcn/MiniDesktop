@@ -36,18 +36,19 @@ use windows_sys::Win32::UI::Shell::{
     Shell_NotifyIconW, NIF_ICON, NIF_MESSAGE, NIF_TIP, NIM_ADD, NIM_DELETE, NOTIFYICONDATAW,
 };
 use windows_sys::Win32::UI::WindowsAndMessaging::{
-    AppendMenuW, CreateIconIndirect, CreatePopupMenu, CreateWindowExW, DefWindowProcW, DestroyMenu,
-    DestroyWindow, DispatchMessageW, EnumWindows, GetAncestor, GetClassNameW, GetCursorPos,
-    GetMessageW, GetSystemMetrics, GetWindowLongPtrW, GetWindowRect, GetWindowThreadProcessId,
-    IsIconic, IsWindowVisible, LoadCursorW, PostMessageW, PostQuitMessage, RegisterClassW,
-    SetForegroundWindow, SetWindowLongPtrW, SetWindowPos, ShowWindow, TrackPopupMenu,
-    TranslateMessage, WindowFromPoint, CS_HREDRAW, CS_VREDRAW, CW_USEDEFAULT, GA_ROOT,
-    GWLP_HWNDPARENT, GWL_EXSTYLE, HWND_NOTOPMOST, HWND_TOP, HWND_TOPMOST, ICONINFO, IDC_ARROW,
-    MF_SEPARATOR, MF_STRING, MSG, SM_CXVIRTUALSCREEN, SM_CYVIRTUALSCREEN, SM_XVIRTUALSCREEN,
-    SM_YVIRTUALSCREEN, SWP_FRAMECHANGED, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER,
-    SW_HIDE, SW_RESTORE, SW_SHOWNOACTIVATE, TPM_BOTTOMALIGN, TPM_LEFTALIGN, TPM_RETURNCMD,
-    TPM_RIGHTBUTTON, WM_APP, WM_DESTROY, WM_HOTKEY, WM_LBUTTONUP, WM_RBUTTONUP, WNDCLASSW,
-    WS_EX_APPWINDOW, WS_EX_TOOLWINDOW, WS_POPUP,
+    AppendMenuW, CallWindowProcW, CreateIconIndirect, CreatePopupMenu, CreateWindowExW,
+    DefWindowProcW, DestroyMenu, DestroyWindow, DispatchMessageW, EnumWindows, GetAncestor,
+    GetClassNameW, GetCursorPos, GetMessageW, GetSystemMetrics, GetWindowLongPtrW, GetWindowRect,
+    GetWindowThreadProcessId, IsIconic, IsWindowVisible, LoadCursorW, PostMessageW,
+    PostQuitMessage, RegisterClassW, SetForegroundWindow, SetWindowLongPtrW, SetWindowPos,
+    ShowWindow, TrackPopupMenu, TranslateMessage, WindowFromPoint, CS_HREDRAW, CS_VREDRAW,
+    CW_USEDEFAULT, GA_ROOT, GWLP_HWNDPARENT, GWLP_WNDPROC, GWL_EXSTYLE, HWND_NOTOPMOST, HWND_TOP,
+    HWND_TOPMOST, ICONINFO, IDC_ARROW, MF_SEPARATOR, MF_STRING, MSG, NCCALCSIZE_PARAMS,
+    SM_CXVIRTUALSCREEN, SM_CYVIRTUALSCREEN, SM_XVIRTUALSCREEN, SM_YVIRTUALSCREEN, SWP_FRAMECHANGED,
+    SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER, SW_HIDE, SW_RESTORE, SW_SHOWNOACTIVATE,
+    TPM_BOTTOMALIGN, TPM_LEFTALIGN, TPM_RETURNCMD, TPM_RIGHTBUTTON, WM_APP, WM_DESTROY, WM_HOTKEY,
+    WM_LBUTTONUP, WM_NCCALCSIZE, WM_RBUTTONUP, WNDCLASSW, WS_EX_APPWINDOW, WS_EX_TOOLWINDOW,
+    WS_POPUP,
 };
 
 pub type Handle = HWND;
@@ -765,6 +766,77 @@ pub fn work_area(x: i32, y: i32) -> (i32, i32, i32, i32) {
 /// 显示器整块（含任务栏），物理像素
 pub fn monitor_rect(x: i32, y: i32) -> (i32, i32, i32, i32) {
     monitor_info(x, y, false)
+}
+
+/// 修掉窗口最上面那 1px 黑线。
+///
+/// winit 为了让无边框窗口有投影，在 `WM_NCCALCSIZE` 里故意把客户区往下推 1px
+/// （源码注释原话："This leads to a small black 1px border on the top."，
+/// 对应 `params.rgrc[0].top += 1; bottom += 1;`）。这一行不属于我们绘制的客户区，
+/// 面板贴到屏幕顶时正好落在屏幕第一行，背景一深就是"最上面一条黑线"。
+///
+/// 修法：在主窗口的过程外面再挂一层，先让 winit 算完 `WM_NCCALCSIZE`，
+/// 再把它的 1px 补偿减回去（用 `rgrc[0]` 与原始窗口矩形 `rgrc[1]` 的偏移判定，
+/// 只有确实被推了 1px 才减，别的情况一律原样放过）。客户区于是铺满整个窗口，
+/// 系统也没有非客户区可以画标题栏/按钮，拖动时那些东西不会闪出来。
+static OLD_WNDPROC: AtomicIsize = AtomicIsize::new(0);
+static TOP_1PX_HOOKED: AtomicBool = AtomicBool::new(false);
+
+unsafe extern "system" fn nc_1px_wndproc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
+    let old = OLD_WNDPROC.load(Ordering::SeqCst);
+    // 进来先拍快照：winit 只会把 rgrc[0] 的 top/bottom 各 +1，
+    // 用快照对比能精确认出它那一步，不受"窗口正被移动/缩放"影响。
+    let before = if msg == WM_NCCALCSIZE && wp != 0 && lp != 0 {
+        Some(*(lp as *const NCCALCSIZE_PARAMS))
+    } else {
+        None
+    };
+    let r = if old != 0 {
+        let f: unsafe extern "system" fn(HWND, u32, WPARAM, LPARAM) -> LRESULT =
+            std::mem::transmute(old);
+        CallWindowProcW(Some(f), h, msg, wp, lp)
+    } else {
+        DefWindowProcW(h, msg, wp, lp)
+    };
+    if let Some(b) = before {
+        let p = &mut *(lp as *mut NCCALCSIZE_PARAMS);
+        if p.rgrc[0].top == b.rgrc[0].top + 1 && p.rgrc[0].bottom == b.rgrc[0].bottom + 1 {
+            p.rgrc[0].top -= 1;
+            p.rgrc[0].bottom -= 1;
+        }
+    }
+    r
+}
+
+/// 给主面板挂上 1px 补偿（幂等）。失败就保持原样，不影响启动。
+pub fn fix_top_1px(h: Handle) {
+    if TOP_1PX_HOOKED.swap(true, Ordering::SeqCst) {
+        return;
+    }
+    unsafe {
+        let old = SetWindowLongPtrW(
+            h,
+            GWLP_WNDPROC,
+            nc_1px_wndproc as *const () as usize as isize,
+        );
+        if old == 0 {
+            TOP_1PX_HOOKED.store(false, Ordering::SeqCst);
+            plog("fix_top_1px: SetWindowLongPtrW 失败，保持原样");
+            return;
+        }
+        OLD_WNDPROC.store(old, Ordering::SeqCst);
+        plog("fix_top_1px: 窗口过程已挂接");
+        // 让 Windows 立刻重算一次非客户区，不必等下次尺寸变化
+        SetWindowPos(
+            h,
+            NULL_HWND,
+            0,
+            0,
+            0,
+            0,
+            SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_FRAMECHANGED,
+        );
+    }
 }
 
 /// 让 DWM 不渲染窗口的非客户区（标题栏 / 系统按钮）。
