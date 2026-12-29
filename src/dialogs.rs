@@ -1314,6 +1314,19 @@ pub fn settings(ctx: &Context, cfg: &mut Config, tx: &Sender<TrayCmd>) -> Settin
                         if btn_plain(ui, "关闭") {
                             out = SettingsOut::Close;
                         }
+                        // 底部这条最右侧挂版本号（编译期从 Cargo.toml 注入，升版自动跟着变）
+                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                            let p = theme::pal_of(ui);
+                            ui.add(
+                                egui::Label::new(
+                                    RichText::new(concat!("v", env!("CARGO_PKG_VERSION")))
+                                        .size(SMALL)
+                                        .color(p.muted),
+                                )
+                                .selectable(false),
+                            );
+                            ui.add_space(2.0);
+                        });
                     });
                 });
             ctx_menu_overlay(ui);

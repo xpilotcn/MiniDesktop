@@ -458,7 +458,8 @@ unsafe fn show_menu(hwnd: Handle) {
     let s_show = wide(&format!("显示面板\t{tk}"));
     let s_hide = wide(&format!("隐藏面板\t{tk}"));
     let s_shot = wide(&format!("截图\t{sk}"));
-    let s_settings = wide("设置");
+    // 「设置」后面挂右对齐的版本号（菜单第二列，和上面快捷键的排版一致）
+    let s_settings = wide(&format!("设置\tv{}", env!("CARGO_PKG_VERSION")));
     let s_quit = wide("退出");
     let s_sep = wide("");
 
