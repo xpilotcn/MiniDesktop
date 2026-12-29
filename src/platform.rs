@@ -39,12 +39,12 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{
     IsIconic, IsWindowVisible, LoadCursorW, PostMessageW, PostQuitMessage, RegisterClassW,
     SetForegroundWindow, SetWindowLongPtrW, SetWindowPos, ShowWindow, TrackPopupMenu,
     TranslateMessage, WindowFromPoint, CS_HREDRAW, CS_VREDRAW, CW_USEDEFAULT, GA_ROOT,
-    GWLP_HWNDPARENT, GWL_EXSTYLE, HWND_NOTOPMOST, HWND_TOPMOST, ICONINFO, IDC_ARROW, MF_SEPARATOR,
-    MF_STRING, MSG, SM_CXVIRTUALSCREEN, SM_CYVIRTUALSCREEN, SM_XVIRTUALSCREEN, SM_YVIRTUALSCREEN,
-    SWP_FRAMECHANGED, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER, SW_HIDE, SW_RESTORE,
-    SW_SHOWNOACTIVATE, TPM_BOTTOMALIGN, TPM_LEFTALIGN, TPM_RETURNCMD, TPM_RIGHTBUTTON, WM_APP,
-    WM_DESTROY, WM_HOTKEY, WM_LBUTTONUP, WM_RBUTTONUP, WNDCLASSW, WS_EX_APPWINDOW,
-    WS_EX_TOOLWINDOW, WS_POPUP,
+    GWLP_HWNDPARENT, GWL_EXSTYLE, HWND_NOTOPMOST, HWND_TOP, HWND_TOPMOST, ICONINFO, IDC_ARROW,
+    MF_SEPARATOR, MF_STRING, MSG, SM_CXVIRTUALSCREEN, SM_CYVIRTUALSCREEN, SM_XVIRTUALSCREEN,
+    SM_YVIRTUALSCREEN, SWP_FRAMECHANGED, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER,
+    SW_HIDE, SW_RESTORE, SW_SHOWNOACTIVATE, TPM_BOTTOMALIGN, TPM_LEFTALIGN, TPM_RETURNCMD,
+    TPM_RIGHTBUTTON, WM_APP, WM_DESTROY, WM_HOTKEY, WM_LBUTTONUP, WM_RBUTTONUP, WNDCLASSW,
+    WS_EX_APPWINDOW, WS_EX_TOOLWINDOW, WS_POPUP,
 };
 
 pub type Handle = HWND;
@@ -899,6 +899,23 @@ pub fn bring_topmost(h: Handle) {
     }
     unsafe {
         SetWindowPos(h, HWND_TOPMOST, 0, 0, 0, 0, SWP_NOSIZE | SWP_NOACTIVATE);
+    }
+}
+
+/// 抓手条专用：绕过「锁定置顶」开关，直接进 TOPMOST 组。
+/// 收起来的抓手条只有 15×40，是唯一的手动唤回入口——不置顶就会被别的窗口盖住，
+/// 鼠标够不着就再也展不开面板（0.9.14 解除置顶后暴露的坑）。
+pub fn force_topmost(h: Handle) {
+    unsafe {
+        SetWindowPos(h, HWND_TOPMOST, 0, 0, 0, 0, SWP_NOSIZE | SWP_NOACTIVATE);
+    }
+}
+
+/// 临时把窗口升到「非置顶组」最上层：不改变常驻置顶属性。
+/// 用于解锁状态下唤回面板——要让它马上出现在眼前，但不该因此变成一直置顶。
+pub fn raise_window(h: Handle) {
+    unsafe {
+        SetWindowPos(h, HWND_TOP, 0, 0, 0, 0, SWP_NOSIZE | SWP_NOACTIVATE);
     }
 }
 

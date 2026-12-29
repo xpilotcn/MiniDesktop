@@ -226,6 +226,8 @@ impl App {
                             "unlock"
                         }
                     ));
+                    // 解锁后贴边自动收起会被暂停；万一此刻正收成抓手条，立刻展开回面板
+                    self.after_topmost_change(ui.ctx());
                 }
                 ui.add_space(2.0);
 

@@ -395,9 +395,17 @@ impl App {
             if self.retracted {
                 // 收成细条时被隐藏，唤回就直接展开
                 self.expand(ctx);
+                // 展开完还贴着屏幕边，dock_tick 下一帧就会按「鼠标不在面板内」再收回去
+                // （点托盘时鼠标明明在托盘上），所以顺手把它推离边缘。
+                self.push_off_edge(ctx);
             }
             if let Some(h) = self.hwnd {
                 platform::bring_topmost(h);
+                // 未锁定时没有 TOPMOST 可依附：面板可能一直被别的窗口压着，
+                // 用户点托盘却"看不见它出来"。这里把它抬到非置顶组最前（仍不抢焦点）。
+                if !self.cfg.always_on_top {
+                    platform::raise_window(h);
+                }
             }
         }
         ctx.request_repaint();
@@ -655,7 +663,9 @@ impl App {
             self.saved_pos = Some((x, y));
             self.pin_pos = Some((x, y));
             self.pin_until = self.now(ctx) + 0.5;
-            if self.cfg.edge_hide {
+            // 只有在「锁定置顶」时才自动收起：不置顶的抓手条会被别的窗口盖住，
+            // 鼠标摸不到就再也展不开面板（0.9.14 的消失 bug）。
+            if self.edge_hide_active() {
                 self.retract(ctx);
             }
         } else {
@@ -762,7 +772,11 @@ impl App {
         }
         if inside {
             self.last_hover = now;
-        } else if self.cfg.edge_hide && dock.is_some() && !self.busy() && now > self.boot_at + 4.0 {
+        } else if self.edge_hide_active()
+            && dock.is_some()
+            && !self.busy()
+            && now > self.boot_at + 4.0
+        {
             // 展开后鼠标一离开主界面就立刻收起（不再等 0.9 秒）
             self.retract(ctx);
         }
@@ -858,6 +872,9 @@ impl App {
                 return;
             }
         }
+        // 抓手条是唯一的手动唤回入口，必须始终摸得到：强制进 TOPMOST 组，
+        // 不受「锁定置顶」开关约束（15×40 的小条不挡任何操作）。
+        platform::force_topmost(h);
         // 抓手条要矩形 + 3px 微圆角：先关掉 Win11 的窗口圆角
         platform::set_window_round_corners(h, false);
         ctx.request_repaint();
@@ -894,7 +911,67 @@ impl App {
         self.last_hover = self.now(ctx);
         self.pin_pos = Some((x, y));
         self.pin_until = self.now(ctx) + 0.6;
-        platform::bring_topmost(h);
+        // 抓手条阶段是强制置顶的，展开回到面板时要按锁定状态重新落地：
+        // 锁定 → 继续留在 TOPMOST 组；未锁定 → 退出 TOPMOST，只临时抬到最前，
+        // 免得「取消锁定」被抓手条的置顶状态带歪。
+        platform::set_topmost_lock(h, self.cfg.always_on_top);
+        if !self.cfg.always_on_top {
+            platform::raise_window(h);
+        }
+    }
+
+    /// 贴边自动收起是否生效：既要开着 edge_hide，也要「锁定置顶」。
+    /// 不置顶时抓手条会被别的窗口盖住，鼠标够不着就再也展不开面板，
+    /// 所以解锁期间一律不自动收边（配置里的 edge_hide 保持原值，重新锁定即恢复）。
+    pub(crate) fn edge_hide_active(&self) -> bool {
+        self.cfg.edge_hide && self.cfg.always_on_top
+    }
+
+    /// 唤回面板后，若还紧贴屏幕边就把它往屏内推 24px：
+    /// 否则 dock_tick 下一帧会按「鼠标不在面板内」立刻再收起，表现为点托盘只闪一下。
+    /// 四条边都要看：面板贴在左上角时左、上同时命中，只挪一条边会被另一条边重新判成贴边。
+    pub(crate) fn push_off_edge(&mut self, ctx: &egui::Context) {
+        let Some(h) = self.hwnd else { return };
+        let (wl, wt, ww, wh) = platform::window_rect(h);
+        let (ax, ay, bx, by) = platform::work_area(wl + ww / 2, wt + wh / 2);
+        let m = 24;
+        let mut x = wl;
+        let mut y = wt;
+        if (x - ax).abs() < m {
+            x = ax + m;
+        }
+        if (bx - (x + ww)).abs() < m {
+            x = (bx - ww - m).max(ax);
+        }
+        if (y - ay).abs() < m {
+            y = ay + m;
+        }
+        if (by - (y + wh)).abs() < m {
+            y = (by - wh - m).max(ay);
+        }
+        if (x, y) == (wl, wt) {
+            self.cfg.dock = None;
+            return;
+        }
+        platform::move_window(h, x, y);
+        self.dlog(&format!(
+            "push off edge {:?}: {},{} -> {},{}",
+            self.cfg.dock, wl, wt, x, y
+        ));
+        self.cfg.dock = None;
+        self.cfg.pos = Some((x, y));
+        self.cfg.save();
+        self.saved_pos = Some((x, y));
+        self.pin_pos = Some((x, y));
+        self.pin_until = self.now(ctx) + 0.6;
+    }
+
+    /// 图钉翻转后的收尾：解锁时若正收成抓手条，立刻展开回面板，
+    /// 别让用户以为界面消失了（解锁期间不再自动收起）。
+    pub(crate) fn after_topmost_change(&mut self, ctx: &egui::Context) {
+        if !self.cfg.always_on_top && self.retracted {
+            self.expand(ctx);
+        }
     }
 
     /// 展开后 eframe 会按旧的 viewport 尺寸重新落位，这里把位置再钉几帧
