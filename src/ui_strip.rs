@@ -123,7 +123,6 @@ impl App {
                             fs,
                             fam.clone(),
                             is_on,
-                            hover,
                             bg,
                         );
                     }
@@ -231,7 +230,6 @@ impl App {
                             fs,
                             fam.clone(),
                             is_on,
-                            hover,
                             bg,
                         );
                     }
@@ -314,29 +312,9 @@ impl App {
                         crate::tilefx::paint_lift_shadow(&gp, ghost, 6.0, 0.85);
                         if vertical {
                             let chars: Vec<char> = name.chars().collect();
-                            paint_pill_v(
-                                &gp,
-                                ghost,
-                                &chars,
-                                gcolor,
-                                fs,
-                                fam.clone(),
-                                true,
-                                true,
-                                bg,
-                            );
+                            paint_pill_v(&gp, ghost, &chars, gcolor, fs, fam.clone(), true, bg);
                         } else {
-                            paint_pill_h(
-                                &gp,
-                                ghost,
-                                &name,
-                                gcolor,
-                                fs,
-                                fam.clone(),
-                                true,
-                                true,
-                                bg,
-                            );
+                            paint_pill_h(&gp, ghost, &name, gcolor, fs, fam.clone(), true, bg);
                         }
                     }
                 }

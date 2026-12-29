@@ -5,7 +5,7 @@ use egui::{
 };
 
 use crate::app::App;
-use crate::config::{BgMode, Dock, Layout, MID_GAP};
+use crate::config::{BgMode, Dock, Layout, MID_GAP, TITLE_BTNS_W};
 use crate::dialogs::{GroupDraft, TileDraft};
 use crate::platform::{self};
 use crate::ui_common::*;
@@ -355,13 +355,13 @@ impl App {
             }
         }
 
-        // 标题行空白区就是拖窗口的手柄：横版从标签条右侧起，右侧 74px 留给设置/关闭
+        // 标题行空白区就是拖窗口的手柄：横版从标签条右侧起，右侧整排按钮（＋主题设置图钉关闭）留给点击
         let drag_x0 = if self.cfg.layout == Layout::Horizontal {
             (strip_right + 4.0).max(bg.min.x + 4.0)
         } else {
             bg.min.x
         };
-        let drag_x1 = (bg.max.x - 108.0).max(drag_x0 + 24.0);
+        let drag_x1 = (bg.max.x - TITLE_BTNS_W - 4.0).max(drag_x0 + 24.0);
         let drag_rect = Rect::from_min_size(
             Pos2::new(drag_x0, bg.min.y + 4.0),
             Vec2::new(drag_x1 - drag_x0, 22.0),

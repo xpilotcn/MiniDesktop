@@ -9,36 +9,21 @@ pub(crate) fn group_tag_bg(c: [u8; 4], k: f32) -> Color32 {
     Color32::from_rgba_unmultiplied(c[0], c[1], c[2], a)
 }
 
-/// 标签底色：选中 = 满色，未选中 = 压到 35%，悬停 = 70%
-pub(crate) fn pill_bg(tag: [u8; 4], on: bool, hover: bool, drag: bool) -> Color32 {
-    if drag {
-        group_tag_bg(tag, 1.25)
-    } else if on {
-        group_tag_bg(tag, 1.0)
-    } else if hover {
-        group_tag_bg(tag, 0.70)
+/// 标签底色：未选中也按分组原色铺满（0.9.22 取消"未选中压到 35% / 加模版"），
+/// 选中与否只靠左边/底部那条高亮指示条区分；悬停、拖起时在底色上轻轻提亮当反馈。
+pub(crate) fn pill_bg(tag: [u8; 4], _on: bool, hover: bool, drag: bool) -> Color32 {
+    if hover || drag {
+        // 往白里混 12%：比原色亮一点，又不至于跟选中态撞成两种观感
+        let lift = |v: u8| ((v as f32 * 0.88) + 255.0 * 0.12).clamp(0.0, 255.0) as u8;
+        Color32::from_rgba_unmultiplied(lift(tag[0]), lift(tag[1]), lift(tag[2]), tag[3])
     } else {
-        group_tag_bg(tag, 0.35)
+        group_tag_bg(tag, 1.0)
     }
 }
 
-/// 标签文字色：选中用原色（再叠画一遍当粗体），未选中压暗到 55%，悬停 75%
-pub(crate) fn pill_fg(fg: [u8; 4], on: bool, hover: bool) -> Color32 {
-    let k = if on {
-        1.0
-    } else if hover {
-        1.0
-    } else {
-        0.55
-    };
-    let a = ((fg[3] as f32) * k).clamp(0.0, 255.0) as u8;
-    if on {
-        Color32::from_rgba_unmultiplied(fg[0], fg[1], fg[2], a)
-    } else {
-        // 未选中再往灰里压一点，跟选中态拉开差距
-        let mix = |v: u8| ((v as f32 * 0.75) + 150.0 * 0.25).clamp(0.0, 255.0) as u8;
-        Color32::from_rgba_unmultiplied(mix(fg[0]), mix(fg[1]), mix(fg[2]), a.min(200))
-    }
+/// 标签文字色：一律用分组设定的原色（0.9.22 取消未选中压暗 55%、再往灰混 25% 的旧口径）
+pub(crate) fn pill_fg(fg: [u8; 4]) -> Color32 {
+    Color32::from_rgba_unmultiplied(fg[0], fg[1], fg[2], fg[3])
 }
 
 /// 竖版标签：一个字一行，选中态在左边缘加 2px 高亮指示条
@@ -50,11 +35,10 @@ pub(crate) fn paint_pill_v(
     fs: f32,
     fam: egui::FontFamily,
     on: bool,
-    hover: bool,
     bg: Color32,
 ) {
     p.rect_filled(rect, 5.0, bg);
-    let col = pill_fg(fg, on, hover);
+    let col = pill_fg(fg);
     let start_y = rect.center().y - (chars.len() as f32 * fs) * 0.5;
     for (k, ch) in chars.iter().enumerate() {
         let at = Pos2::new(rect.center().x, start_y + k as f32 * fs);
@@ -88,11 +72,10 @@ pub(crate) fn paint_pill_h(
     fs: f32,
     fam: egui::FontFamily,
     on: bool,
-    hover: bool,
     bg: Color32,
 ) {
     p.rect_filled(rect, 5.0, bg);
-    let col = pill_fg(fg, on, hover);
+    let col = pill_fg(fg);
     let id = FontId::new(fs, fam);
     p.text(rect.center(), Align2::CENTER_CENTER, name, id.clone(), col);
     if on {
@@ -335,4 +318,32 @@ pub(crate) fn paint_centered(
     }
     let _ = lh;
     p.galley(pos, g, color);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn unselected_pill_uses_full_colour() {
+        let tag = [200u8, 120, 80, 205];
+        let on = pill_bg(tag, true, false, false);
+        let off = pill_bg(tag, false, false, false);
+        assert_eq!(on, off, "未选中不该再压暗，应与选中同色");
+        assert_eq!(on.a(), 205);
+        // Color32 存的是预乘值，比较前先换回非预乘（往返换算会有 1 的舍入）
+        let u = off.to_srgba_unmultiplied();
+        assert!((u[0] as i32 - 200).abs() <= 1, "r={}", u[0]);
+        assert!((u[1] as i32 - 120).abs() <= 1, "g={}", u[1]);
+        assert_eq!(u[3], 205);
+        // 悬停只提亮、不改透明度
+        let hov = pill_bg(tag, false, true, false);
+        let h = hov.to_srgba_unmultiplied();
+        assert!(h[0] >= u[0] && hov.a() == off.a(), "悬停提亮但保持不透明");
+        // 文字一律用原色，不压 alpha、不往灰里混
+        let fg = [240u8, 200, 160, 230];
+        let c = pill_fg(fg).to_srgba_unmultiplied();
+        assert!((c[0] as i32 - 240).abs() <= 1, "r={}", c[0]);
+        assert_eq!(c[3], 230);
+    }
 }

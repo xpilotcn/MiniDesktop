@@ -745,17 +745,21 @@ impl Config {
         };
         match self.layout {
             // 竖版：pad | 标签条 | MID | 磁块 | pad；竖向：标题 24 + pad + 内容
+            // 高度以磁块为基准（0.9.22）：标签再多也不撑高面板，放不下的标签在条内滚动；
+            // 只有磁块比第一个标签还矮时，才按第一个标签的高度兜底。
             Layout::Vertical => (
                 pad * 2.0 + strip_w + mid + grid_w + bar,
-                grid_h.max(self.strip_stack_h())
+                self.strip_avail_h()
                     + pad
                     + TITLE_H
                     + VPAD * 3.0
                     + if self.need_hbar() { GRID_BAR } else { 0.0 },
             ),
             // 横版：标签条已经和设置/关闭按钮同处标题行，不再单独占一行高度
+            // 宽度同理：内容宽与最小宽（第一个标签 + 留白 + 右侧按钮区）取大，
+            // 标签再多也不会把面板撑宽，超出的部分在标签条内滚动。
             Layout::Horizontal => (
-                grid_w.max(self.strip_stack_w()) + pad * 2.0 + bar,
+                self.panel_w(),
                 grid_h
                     + pad
                     + TITLE_H.max(strip_h)
@@ -763,6 +767,60 @@ impl Config {
                     + if self.need_vbar() { GRID_BAR } else { 0.0 },
             ),
         }
+    }
+
+    /// 横版面板宽：内容宽与最小宽取大
+    fn panel_w(&self) -> f32 {
+        let gap = self.tile_gap.clamp(0.0, 40.0);
+        let pad = self.panel_pad.clamp(0.0, 40.0);
+        let cols = self.view_cols() as f32;
+        let grid_w = cols * self.tile_w.max(1.0) + (cols - 1.0) * gap;
+        let bar = if self.need_vbar() || self.need_hbar() {
+            GRID_BAR
+        } else {
+            0.0
+        };
+        (grid_w + pad * 2.0 + bar).max(self.panel_min_w())
+    }
+
+    /// 横版面板最小宽度：第一个标签 + 30 留白 + 右侧一排按钮，两边再各自留边距。
+    /// 另外还要多留两个翻页箭头的宽度：标签多到要分页时，只剩一个标签也得分得下箭头，
+    /// 否则箭头会被面板右边裁掉。
+    pub fn panel_min_w(&self) -> f32 {
+        let pad = self.panel_pad.clamp(0.0, 40.0);
+        pad * 2.0
+            + self.first_pill_w()
+            + 2.0 * STRIP_ARROW
+            + 2.0 * STRIP_GAP
+            + STRIP_RIGHT_GAP
+            + TITLE_BTNS_W
+    }
+
+    /// 第一个分组标签的高度（竖版面板高度的兜底基准）
+    pub fn first_pill_h(&self) -> f32 {
+        self.groups
+            .first()
+            .map(|g| self.pill_h(g))
+            .unwrap_or(STRIP_ADD_V)
+    }
+
+    /// 第一个分组标签的宽度（横版面板最小宽度的基准）
+    pub fn first_pill_w(&self) -> f32 {
+        self.groups
+            .first()
+            .map(|g| self.pill_w(g))
+            .unwrap_or(STRIP_ADD_H)
+    }
+
+    /// 竖版标签条能用的净内容高：磁块高为基准，磁块比第一个标签还矮时按标签兜底
+    pub fn strip_avail_h(&self) -> f32 {
+        self.view_h().max(self.first_pill_h())
+    }
+
+    /// 横版标签条能用的宽度：最多铺到「+」号再往左 STRIP_RIGHT_GAP 的位置
+    pub fn strip_avail_w(&self) -> f32 {
+        let pad = self.panel_pad.clamp(0.0, 40.0);
+        (self.panel_w() - pad * 2.0 - TITLE_BTNS_W - STRIP_RIGHT_GAP).max(STRIP_ADD_H)
     }
 
     /// 单个分组标签在竖版下的高度
@@ -777,13 +835,43 @@ impl Config {
         (n * self.group_fs() + 16.0).max(34.0)
     }
 
-    /// 竖版最多同时显示几个标签（含"+"），超过就滚动
+    /// 标签条一次能放下几个标签（含"+"）：按可用空间动态算，超出就在条内滚动。
+    /// 0.9.22 起不再用固定上限（旧版竖版 10 / 横版 3，横版 4 个分组就要翻页），
+    /// 而是剪掉两个翻页箭头的位置后，取「任意连续 k 个标签都放得下」的最大 k，
+    /// 这样翻到任何一页都把条撑不出面板。
     pub fn strip_cap(&self, vertical: bool) -> usize {
-        if vertical {
-            STRIP_MAX_V
+        let mut sizes: Vec<f32> = self
+            .groups
+            .iter()
+            .map(|g| {
+                if vertical {
+                    self.pill_h(g)
+                } else {
+                    self.pill_w(g)
+                }
+            })
+            .collect();
+        sizes.push(if vertical { STRIP_ADD_V } else { STRIP_ADD_H });
+        let avail = if vertical {
+            self.strip_avail_h()
         } else {
-            STRIP_MAX_H
+            self.strip_avail_w()
+        };
+        let n = sizes.len();
+        if n <= 1 {
+            return 1;
         }
+        if max_window_sum(&sizes, n, STRIP_GAP) <= avail {
+            return n;
+        }
+        // 放不下就要出上下/左右两个翻页箭头，先把它们占的位置扣掉
+        let inner = (avail - 2.0 * STRIP_ARROW - 2.0 * STRIP_GAP).max(1.0);
+        for k in (1..n).rev() {
+            if max_window_sum(&sizes, k, STRIP_GAP) <= inner {
+                return k;
+            }
+        }
+        1
     }
 
     /// 标签条在"高度方向"实际占多少：竖版是左侧标签列的总高，
@@ -806,18 +894,6 @@ impl Config {
         }
         h
     }
-
-    /// 横版标签条需要的总宽度
-    fn strip_stack_w(&self) -> f32 {
-        let mut sizes: Vec<f32> = self.groups.iter().map(|g| self.pill_w(g)).collect();
-        sizes.push(STRIP_ADD_H);
-        let win = self.strip_cap(false);
-        let mut w = max_window_sum(&sizes, win, STRIP_GAP);
-        if sizes.len() > win {
-            w += 2.0 * STRIP_ARROW + 2.0 * STRIP_GAP;
-        }
-        w
-    }
 }
 
 /// 面板上下内边距（固定，界面上不开放调节）
@@ -838,10 +914,7 @@ pub const TILE_NAME_MAX: usize = 8;
 pub const GROUP_NAME_MAX: usize = 4;
 
 // ---- 分组标签条 ----
-/// 竖版最多同时显示几个标签（含"+"），超过就在标签条内滚动
-pub const STRIP_MAX_V: usize = 10;
-/// 横版最多同时显示几个标签
-pub const STRIP_MAX_H: usize = 3;
+/// 标签条一次露几个不再写死（0.9.22）：按 `strip_cap` 用可用宽/高动态算，放不下就出翻页箭头。
 /// 标签之间的间隙
 pub const STRIP_GAP: f32 = 4.0;
 /// 滚动箭头按钮的边长（0.9.17 随标题行压缩）
@@ -850,6 +923,11 @@ pub const STRIP_ARROW: f32 = 16.0;
 pub const STRIP_ADD_V: f32 = 26.0;
 /// 横版"+"占位的宽度（0.9.17 随标签条压窄）
 pub const STRIP_ADD_H: f32 = 22.0;
+/// 标题行右侧按钮区总宽：＋ / 主题 / 设置 / 图钉 / 关闭 五个 24×16 按钮，
+/// 之间是 item_spacing 8 + add_space 2，即 5×24 + 4×10 = 160
+pub const TITLE_BTNS_W: f32 = 160.0;
+/// 横版标签条与按钮区之间的空档：标签最多铺到「+」号再往左这么多
+pub const STRIP_RIGHT_GAP: f32 = 30.0;
 
 /// 磁块尺寸预设：大 / 小 / 卡片
 pub const PRESET_SIZES: [(f32, f32); 3] = [(120.0, 120.0), (80.0, 80.0), (120.0, 60.0)];
@@ -1174,5 +1252,120 @@ mod tests {
         assert_eq!(c.grid_rows(), 2);
         let expect_h = 2.0 * c.tile_h + c.tile_gap;
         assert!((c.view_h() - expect_h).abs() < 0.01);
+    }
+
+    // ---------- 0.9.22：极限布局（标签多不撑面板 / 最小宽高口径） ----------
+
+    fn groups_named(names: &[&str]) -> Vec<Group> {
+        names
+            .iter()
+            .map(|n| {
+                let mut g = Group::default();
+                g.name = (*n).into();
+                g
+            })
+            .collect()
+    }
+
+    const MANY_NAMES: [&str; 12] = [
+        "一", "二", "三", "四", "五", "六", "七", "八", "九", "十", "甲", "乙",
+    ];
+
+    #[test]
+    fn vertical_height_ignores_pill_stack() {
+        // 分组 12 个也不会把面板撑高，高度只按磁块算（放不下的标签在条内滚动）
+        let mut few = base();
+        few.layout = Layout::Vertical;
+        few.cols = 4;
+        few.rows = 5;
+        few.groups = groups_named(&["一"]);
+        let (_, h_few) = few.panel_size();
+
+        let mut many = base();
+        many.layout = Layout::Vertical;
+        many.cols = 4;
+        many.rows = 5;
+        many.groups = groups_named(&MANY_NAMES);
+        let (_, h_many) = many.panel_size();
+
+        assert!(
+            (h_few - h_many).abs() < 0.01,
+            "标签数不该影响面板高度 h_few={h_few} h_many={h_many}"
+        );
+        let expect = many.strip_avail_h() + many.panel_pad + TITLE_H + VPAD * 3.0;
+        assert!((h_many - expect).abs() < 0.01, "h={h_many} expect={expect}");
+        assert!(
+            many.strip_cap(true) < 13,
+            "12 个标签塞不进磁块高度，必须分页 cap={}",
+            many.strip_cap(true)
+        );
+    }
+
+    #[test]
+    fn vertical_height_falls_back_to_first_pill() {
+        // 磁块只有一行且很矮时，按第一个标签的高度兜底
+        let mut c = base();
+        c.layout = Layout::Vertical;
+        c.cols = 4;
+        c.rows = 5;
+        c.tile_h = 10.0;
+        c.groups = groups_named(&["一二三四"]); // 4 字 → 4×15+10 = 70
+        let (_, h) = c.panel_size();
+        let first = c.first_pill_h();
+        assert!((first - 70.0).abs() < 0.01, "first={first}");
+        assert!(
+            (c.strip_avail_h() - first).abs() < 0.01,
+            "磁块比标签矮，取标签高"
+        );
+        let expect = first + c.panel_pad + TITLE_H + VPAD * 3.0;
+        assert!((h - expect).abs() < 0.01, "h={h} expect={expect}");
+    }
+
+    #[test]
+    fn horizontal_width_has_first_pill_floor() {
+        // 横版最小宽度 = 边距×2 + 第一个标签宽 + 30 空档 + 右侧按钮区
+        let mut c = base();
+        c.layout = Layout::Horizontal;
+        c.cols = 1;
+        c.rows = 1;
+        c.tile_w = 40.0;
+        c.panel_pad = 6.0;
+        c.groups = groups_named(&["网站"]);
+        let (w, _) = c.panel_size();
+        let expect = 6.0 * 2.0
+            + c.first_pill_w()
+            + 2.0 * STRIP_ARROW
+            + 2.0 * STRIP_GAP
+            + STRIP_RIGHT_GAP
+            + TITLE_BTNS_W;
+        assert!((w - expect).abs() < 0.01, "w={w} expect={expect}");
+        assert!(c.first_pill_w() >= 34.0, "第一个标签宽要有下限");
+    }
+
+    #[test]
+    fn horizontal_width_ignores_pill_stack_and_pages_in_strip() {
+        // 分组多也不会把面板撑宽；标签条按可用宽分页，露出部分不得越过可用宽
+        let mut c = base();
+        c.layout = Layout::Horizontal;
+        c.cols = 2;
+        c.rows = 2;
+        c.groups = groups_named(&MANY_NAMES);
+        let (w, _) = c.panel_size();
+        let content = c.view_w() + c.panel_pad * 2.0;
+        let expect = content.max(c.panel_min_w());
+        assert!((w - expect).abs() < 0.01, "w={w} expect={expect}");
+
+        let cap = c.strip_cap(false);
+        assert!(cap < 13, "12 个分组放不下就要分页 cap={cap}");
+        let mut sizes: Vec<f32> = c.groups.iter().map(|g| c.pill_w(g)).collect();
+        sizes.push(STRIP_ADD_H);
+        let shown = sizes.len().min(cap);
+        let worst = max_window_sum(&sizes, shown, STRIP_GAP) + 2.0 * STRIP_ARROW + 2.0 * STRIP_GAP;
+        let avail = c.strip_avail_w();
+        assert!(worst <= avail + 0.01, "worst={worst} avail={avail}");
+        assert!(
+            avail >= c.first_pill_w(),
+            "可用宽至少要放得下第一个标签 avail={avail}"
+        );
     }
 }
