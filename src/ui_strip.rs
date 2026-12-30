@@ -3,7 +3,7 @@ use egui::{Align2, Color32, FontId, Pos2, Rect, Sense, Stroke, StrokeKind, Ui, V
 
 use crate::app::App;
 use crate::app::{drag_preview, family_of};
-use crate::config::{GROUP_NAME_MAX, STRIP_ADD_H, STRIP_ADD_V, STRIP_ARROW, STRIP_GAP};
+use crate::config::{fit_group_name, STRIP_ADD_H, STRIP_ADD_V, STRIP_ARROW, STRIP_GAP};
 use crate::dialogs::GroupDraft;
 use crate::ui_common::*;
 
@@ -87,11 +87,7 @@ impl App {
                         continue;
                     }
                     let i = k;
-                    let name: String = self.cfg.groups[i]
-                        .name
-                        .chars()
-                        .take(GROUP_NAME_MAX)
-                        .collect();
+                    let name = fit_group_name(&self.cfg.groups[i].name);
                     let g = &self.cfg.groups[i];
                     let gcolor = g.fg;
                     let tag = g.tag_bg;
@@ -196,11 +192,7 @@ impl App {
                         continue;
                     }
                     let i = k;
-                    let name: String = self.cfg.groups[i]
-                        .name
-                        .chars()
-                        .take(GROUP_NAME_MAX)
-                        .collect();
+                    let name = fit_group_name(&self.cfg.groups[i].name);
                     let g = &self.cfg.groups[i];
                     let gcolor = g.fg;
                     let tag = g.tag_bg;
@@ -292,7 +284,7 @@ impl App {
             if ui.ctx().input(|i| i.pointer.any_down()) || drag_preview() {
                 if let Some(orig) = pills.iter().find(|(i, _)| *i == from).map(|(_, r)| *r) {
                     if let Some(g) = self.cfg.groups.get(from) {
-                        let name: String = g.name.chars().take(GROUP_NAME_MAX).collect();
+                        let name = fit_group_name(&g.name);
                         let gcolor = g.fg;
                         let bg = pill_bg(g.tag_bg, true, true, true);
                         let ghost = if vertical {

@@ -4,7 +4,7 @@ use eframe::Frame;
 use egui::{Align2, Color32, Pos2, Rect, Ui, Vec2};
 
 use crate::bg::Wallpaper;
-use crate::config::{font_file, BgMode, Config, Dock, GROUP_NAME_MAX};
+use crate::config::{fit_group_name, font_file, BgMode, Config, Dock};
 use crate::dialogs::{self, DlgResult, GroupDraft, SettingsOut, TileDraft};
 use crate::platform::{self, AppEvent, TrayCmd};
 use crate::shot::{Shot, ShotAction};
@@ -213,6 +213,41 @@ pub struct App {
 }
 
 impl App {
+    /// 0.9.27：刷新分组标签的统一沿条尺寸（竖版高度 / 横版宽度）。
+    /// 竖版一个字一行，按字符数算行数（下限 4 行）；横版按真实字体实测宽度算（下限 4 个汉字宽）。
+    /// 8 个字母实测比 4 个汉字还宽时自动按字母那一边统一；所有标签对齐到同一条线，
+    /// 短名留白、长名不被裁。
+    /// 用 `painter().layout_no_wrap` 量字（Fonts 那边的入口要 &mut，拿不到），量的是同一套字体。
+    pub(crate) fn refresh_pill_lens(&mut self, ui: &egui::Ui) {
+        let fs = self.cfg.group_fs();
+        let fam = family_of(&self.cfg.group_font_family);
+        let rows = self.cfg.pill_units().max(4.0);
+        self.cfg.pill_len_v = rows * fs + 10.0;
+        // 4 个汉字的基准宽：用真字体量，不按「字号×字数」估
+        let cjk = ui
+            .painter()
+            .layout_no_wrap(
+                "中文名号".to_owned(),
+                egui::FontId::new(fs, fam.clone()),
+                Color32::WHITE,
+            )
+            .size()
+            .x;
+        let mut w = cjk;
+        for g in &self.cfg.groups {
+            let nm = fit_group_name(&g.name);
+            let x = ui
+                .painter()
+                .layout_no_wrap(nm, egui::FontId::new(fs, fam.clone()), Color32::WHITE)
+                .size()
+                .x;
+            if x > w {
+                w = x;
+            }
+        }
+        self.cfg.pill_len_h = w + 16.0;
+    }
+
     pub fn new(
         cc: &eframe::CreationContext<'_>,
         cfg: Config,
@@ -1071,7 +1106,7 @@ impl App {
             }
         }
         if let Some(d) = &self.group_draft {
-            let nm: String = d.name.chars().take(GROUP_NAME_MAX).collect();
+            let nm = fit_group_name(&d.name);
             let nm = if nm.trim().is_empty() {
                 "常用".to_string()
             } else {
@@ -1137,7 +1172,7 @@ impl App {
             match dialogs::group_dialog(ctx, &mut d) {
                 DlgResult::None => self.group_draft = Some(d),
                 DlgResult::Save => {
-                    let nm: String = d.name.chars().take(GROUP_NAME_MAX).collect();
+                    let nm = fit_group_name(&d.name);
                     if let Some(g) = self.cfg.groups.get_mut(d.idx) {
                         if !nm.trim().is_empty() {
                             g.name = nm;
@@ -1425,6 +1460,9 @@ impl eframe::App for App {
             let (defs, _) = build_fonts(&keys);
             ctx.set_fonts(defs);
         }
+
+        // 字体装好之后再量标签尺寸，否则量到的是上一套字体
+        self.refresh_pill_lens(ui);
 
         // 面板尺寸 = 公式基准 + 实测溢出补偿（磁块间距调大后不会被裁掉）
         let base0 = self.cfg.panel_size();

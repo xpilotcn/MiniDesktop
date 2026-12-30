@@ -7,8 +7,8 @@ use std::sync::mpsc::Sender;
 use egui::{Align2, Color32, Context, Pos2, Rect, RichText, Sense, Ui, Vec2};
 
 use crate::config::{
-    font_label, Action, AppTheme, Config, Group, Layout, Tile, FONT_LIST, GROUP_NAME_MAX,
-    TILE_NAME_MAX,
+    fit_group_name, font_label, group_name_units, Action, AppTheme, Config, Group, Layout, Tile,
+    FONT_LIST, GROUP_NAME_MAX, GROUP_UNITS_MAX, TILE_NAME_MAX,
 };
 use crate::palette;
 use crate::platform::{self, TrayCmd};
@@ -898,7 +898,7 @@ impl GroupDraft {
 
     pub fn apply(&self) -> Group {
         let mut g = self.base.clone();
-        g.name = self.name.chars().take(GROUP_NAME_MAX).collect();
+        g.name = fit_group_name(&self.name);
         if g.name.trim().is_empty() {
             g.name = "常用".into();
         }
@@ -944,17 +944,22 @@ pub fn group_dialog(ctx: &Context, d: &mut GroupDraft) -> DlgResult {
                                 "group_name",
                                 &mut d.name,
                                 fw,
-                                "最多 4 个字",
+                                "最多 4 个字或 8 个字母",
                                 GROUP_NAME_MAX,
                             );
                             if d.focus {
                                 r.request_focus();
                                 d.focus = false;
                             }
-                            let n = d.name.chars().count();
+                            // 0.9.27：字符上限放宽到 8 个（纯字母能填满 8 个），
+                            // 汉字仍按「2 单位」裁，最多 4 个字
+                            if r.changed() {
+                                d.name = fit_group_name(&d.name);
+                            }
+                            let n = group_name_units(&d.name);
                             let p = theme::pal_of(ui);
                             ui.label(
-                                RichText::new(format!("{n}/{GROUP_NAME_MAX}"))
+                                RichText::new(format!("{n}/{GROUP_UNITS_MAX}"))
                                     .size(SMALL)
                                     .color(p.muted),
                             );

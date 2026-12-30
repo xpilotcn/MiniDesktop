@@ -420,6 +420,15 @@ pub struct Config {
     /// 关掉后窗口回到普通 Z 序，其它程序可以盖住它。
     #[serde(default = "d_true")]
     pub always_on_top: bool,
+
+    /// 竖版分组标签的统一高度（0.9.27）：App 每帧按字号与最长组名刷新，
+    /// 让所有标签等长、短名上下留白。运行期缓存，不落盘。
+    #[serde(skip)]
+    pub pill_len_v: f32,
+    /// 横版分组标签的统一宽度（0.9.27）：按真实字体实测刷新（不猜字宽），
+    /// 8 个字母实测比 4 个汉字宽时自动按字母那一边统一。运行期缓存，不落盘。
+    #[serde(skip)]
+    pub pill_len_h: f32,
 }
 
 fn d_mask() -> u8 {
@@ -500,6 +509,8 @@ impl Default for Config {
             dock: None,
             edge_hide: true,
             always_on_top: true,
+            pill_len_v: 0.0,
+            pill_len_h: 0.0,
         };
         c.fixup();
         c
@@ -578,7 +589,7 @@ impl Config {
         }
         self.group_font_size = self.group_font_size.clamp(8.0, 50.0);
         for g in self.groups.iter_mut() {
-            let nm: String = g.name.chars().take(GROUP_NAME_MAX).collect();
+            let nm = fit_group_name(&g.name);
             g.name = nm;
             if g.name.trim().is_empty() {
                 g.name = "常用".into();
@@ -878,16 +889,35 @@ impl Config {
         (self.panel_w() - pad * 2.0 - self.title_btns_w() - TITLE_DRAG_MIN).max(STRIP_ADD_H)
     }
 
-    /// 单个分组标签在竖版下的高度
-    pub fn pill_h(&self, g: &Group) -> f32 {
-        let n = g.name.chars().count().max(1) as f32;
-        (n * self.group_fs() + 10.0).max(28.0)
+    /// 竖版分组标签的统一高度（0.9.27）。所有分组标签等长，短名上下留白。
+    /// 下限是「4 个汉字」的行数；组名里的字符更多（比如 7 个字母的 Windows）时按更长的走，
+    /// 由 `App::refresh_pill_lens` 每帧算好写进 `pill_len_v`。
+    pub fn pill_h(&self, _g: &Group) -> f32 {
+        let base = self.pill_units().max(4.0) * self.group_fs() + 10.0;
+        if self.pill_len_v > 0.0 {
+            self.pill_len_v.max(base)
+        } else {
+            base
+        }
     }
 
-    /// 单个分组标签在横版下的宽度
-    pub fn pill_w(&self, g: &Group) -> f32 {
-        let n = g.name.chars().count().max(1) as f32;
-        (n * self.group_fs() + 16.0).max(34.0)
+    /// 横版分组标签的统一宽度（0.9.27）。下限是「4 个汉字」的实测宽，组名实测更宽时按更宽的走。
+    pub fn pill_w(&self, _g: &Group) -> f32 {
+        let base = self.pill_units().max(4.0) * self.group_fs() + 16.0;
+        if self.pill_len_h > 0.0 {
+            self.pill_len_h.max(base)
+        } else {
+            base
+        }
+    }
+
+    /// 当前最长分组名占几行（竖版一个字符一行，按字符数算）
+    pub fn pill_units(&self) -> f32 {
+        self.groups
+            .iter()
+            .map(|g| fit_group_name(&g.name).chars().count())
+            .max()
+            .unwrap_or(1) as f32
     }
 
     /// 标签条一次能放下几个标签（含"+"）：按可用空间动态算，超出就在条内滚动。
@@ -966,7 +996,53 @@ pub const TITLE_H: f32 = 24.0;
 pub const MID_GAP: f32 = 6.0;
 
 pub const TILE_NAME_MAX: usize = 8;
-pub const GROUP_NAME_MAX: usize = 4;
+/// 分组名的显示宽度上限，按「半角单位」算（0.9.27）：汉字/全角算 2，半角字母算 1。
+/// 8 单位 = 4 个汉字 = 8 个英文字母，两种写法在标签里占一样宽。
+pub const GROUP_UNITS_MAX: usize = 8;
+/// 分组名的字符数硬上限：纯半角时能放进 8 个字母；汉字由 `fit_group_name` 按单位裁到 4 个
+pub const GROUP_NAME_MAX: usize = 8;
+
+/// 一个字符占几个半角单位：CJK、全角标点、常见 emoji 算 2，其余算 1
+pub fn char_units(c: char) -> usize {
+    let u = c as u32;
+    let wide = matches!(u,
+        0x1100..=0x115F
+        | 0x2E80..=0xA4CF
+        | 0xAC00..=0xD7A3
+        | 0xF900..=0xFAFF
+        | 0xFE30..=0xFE6F
+        | 0xFF00..=0xFF60
+        | 0xFFE0..=0xFFE6
+        | 0x1F300..=0x1F64F
+        | 0x1F900..=0x1F9FF
+        | 0x20000..=0x3FFFD);
+    if wide {
+        2
+    } else {
+        1
+    }
+}
+
+/// 按显示宽度裁分组名：累计单位超过 `GROUP_UNITS_MAX` 就停（不切半个字）。
+/// 结果就是「最多 4 个汉字 或 8 个字母 或 中英混排共 8 单位」。
+pub fn fit_group_name(s: &str) -> String {
+    let mut out = String::new();
+    let mut used = 0usize;
+    for c in s.chars() {
+        let u = char_units(c);
+        if used + u > GROUP_UNITS_MAX {
+            break;
+        }
+        used += u;
+        out.push(c);
+    }
+    out
+}
+
+/// 分组名当前的显示宽度（单位数），给输入框的 n/8 计数用
+pub fn group_name_units(s: &str) -> usize {
+    s.chars().map(char_units).sum()
+}
 
 // ---- 分组标签条 ----
 /// 标签条一次露几个不再写死（0.9.22）：按 `strip_cap` 用可用宽/高动态算，放不下就出翻页箭头。
@@ -1202,7 +1278,7 @@ mod tests {
         c2.active_group = 9;
         c2.fixup();
         assert_eq!(c2.active_group, 0);
-        assert_eq!(c2.groups[0].name.chars().count(), GROUP_NAME_MAX);
+        assert_eq!(c2.groups[0].name.chars().count(), 4);
 
         let mut blank = Group::default();
         blank.name = "   ".into();
@@ -1445,7 +1521,40 @@ mod tests {
             + TITLE_DRAG_MIN
             + TITLE_BTNS_MINI_W;
         assert!((w - expect).abs() < 0.01, "w={w} expect={expect}");
-        assert!(c.first_pill_w() >= 34.0, "第一个标签宽要有下限");
+        assert!(
+            c.first_pill_w() >= 4.0 * c.group_fs() + 16.0,
+            "第一个标签宽要有下限（4 个汉字宽）"
+        );
+    }
+
+    #[test]
+    fn all_group_pills_share_one_size() {
+        // 0.9.27：不论名字几个字，竖版高度 / 横版宽度都统一成「4 个汉字」那一条线
+        let mut c = base();
+        c.groups = groups_named(&["一", "常用软件", "Windows"]);
+        let h0 = c.pill_h(&c.groups[0]);
+        let w0 = c.pill_w(&c.groups[0]);
+        for g in &c.groups {
+            assert!((c.pill_h(g) - h0).abs() < 0.01, "标签高不齐: {}", g.name);
+            assert!((c.pill_w(g) - w0).abs() < 0.01, "标签宽不齐: {}", g.name);
+        }
+        // 一字的短名也要撑到 4 字基准，不许比 4 字窄
+        assert!(h0 + 0.01 >= 4.0 * c.group_fs() + 10.0, "h={h0}");
+        assert!(w0 + 0.01 >= 4.0 * c.group_fs() + 16.0, "w={w0}");
+    }
+
+    #[test]
+    fn group_name_limits_by_display_units() {
+        // 汉字算 2 单位、字母算 1 单位，上限 8 单位 = 4 汉字 = 8 字母
+        assert_eq!(fit_group_name("一二三四五六"), "一二三四");
+        assert_eq!(fit_group_name("常用软件"), "常用软件");
+        assert_eq!(fit_group_name("Windows"), "Windows");
+        assert_eq!(fit_group_name("Windows10"), "Windows1");
+        assert_eq!(fit_group_name("软件AB"), "软件AB");
+        assert_eq!(fit_group_name("软件ABCD"), "软件ABCD");
+        assert_eq!(fit_group_name("软件ABCDE"), "软件ABCD");
+        assert_eq!(group_name_units("常用软件"), 8);
+        assert_eq!(group_name_units("Windows"), 7);
     }
 
     #[test]
