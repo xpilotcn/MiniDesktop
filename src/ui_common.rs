@@ -26,6 +26,10 @@ pub(crate) fn pill_fg(fg: [u8; 4]) -> Color32 {
     Color32::from_rgba_unmultiplied(fg[0], fg[1], fg[2], fg[3])
 }
 
+/// 选中标签的高亮条颜色（0.9.26）：显眼橙，竖版左侧竖条与横版下方横条共用同一个色值，
+/// 避免两处再各写一遍、以后改色只改一处
+pub(crate) const PILL_BAR: Color32 = Color32::from_rgb(255, 140, 0);
+
 /// 竖版标签：一个字一行，选中态在左边缘加 2px 高亮指示条
 pub(crate) fn paint_pill_v(
     p: &egui::Painter,
@@ -59,7 +63,7 @@ pub(crate) fn paint_pill_v(
             Pos2::new(rect.min.x + 1.0, rect.min.y + 4.0),
             Vec2::new(2.5, (rect.height() - 8.0).max(4.0)),
         );
-        p.rect_filled(bar, 1.0, Color32::from_rgb(126, 196, 255));
+        p.rect_filled(bar, 1.0, PILL_BAR);
     }
 }
 
@@ -90,7 +94,7 @@ pub(crate) fn paint_pill_h(
             Pos2::new(rect.min.x + 4.0, rect.max.y - 3.0),
             Vec2::new((rect.width() - 8.0).max(4.0), 2.5),
         );
-        p.rect_filled(bar, 1.0, Color32::from_rgb(126, 196, 255));
+        p.rect_filled(bar, 1.0, PILL_BAR);
     }
 }
 
