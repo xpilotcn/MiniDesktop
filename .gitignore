@@ -6,6 +6,9 @@
 /config.json
 config.json.bak-*
 
+# 本机构建配置：remap-path-prefix 里写着本机用户名与盘符，不能进仓库
+/.cargo/
+
 # 开发辅助脚本与实测产物（仅本机）
 /tools/
 
